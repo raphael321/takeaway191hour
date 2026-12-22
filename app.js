@@ -293,6 +293,10 @@
     document.getElementById('newStaffRole').placeholder = t('staffRolePlaceholder');
     document.getElementById('newStaffTarget').placeholder = t('staffTargetPlaceholder');
     document.getElementById('newPresetLabel').placeholder = t('presetLabelPlaceholder');
+    document.getElementById('gateEmailInput').placeholder = t('cloudEmailLabel');
+    document.getElementById('gatePasswordInput').placeholder = t('cloudPasswordLabel');
+    document.getElementById('cloudEmailInput').placeholder = t('cloudEmailLabel');
+    document.getElementById('cloudPasswordInput').placeholder = t('cloudPasswordLabel');
 
     // Language switcher buttons
     document.querySelectorAll('.lang-btn').forEach((btn) => {

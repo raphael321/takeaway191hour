@@ -28,4 +28,4 @@ No painel do Supabase → **Project Settings** → **Data API** → **Exposed sc
 ---
 
 ## Como usar localmente
-Abra `index.html` no navegador (ou execute `python -m http.server 8191`), clique no botão **Sign In / Anmelden / Accedi** no topo e entre com seu e-mail e senha autorizados (`rpn345@gmail.com`).
+Abra `index.html` no navegador (ou execute `python -m http.server 8191`) e faça login com um e-mail e senha autorizados em `tahour.authorized_users`.
