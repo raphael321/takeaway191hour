@@ -17,8 +17,59 @@
     <span class="ribbon-pomodoro"></span>
   </div>
 
-  <!-- Main Application Shell -->
-  <div class="app-shell">
+  <!-- ======================================================================
+       PRIVATE LOGIN GATE (Shown before authentication when Supabase is active)
+       ====================================================================== -->
+  <section id="loginGate" class="login-gate hidden no-print" aria-label="Login">
+    <div class="login-card">
+      <div class="login-card-top">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="it">ITA</button>
+          <button type="button" class="lang-btn" data-lang="de">DE</button>
+        </div>
+      </div>
+
+      <div class="login-brand">
+        <div class="login-logo-frame">
+          <img src="img/logo-191.webp" alt="Take Away 191 — Pizza al Taglio" class="login-logo" />
+        </div>
+        <h1 class="login-title" data-i18n="loginTitle">Geschützter Team-Zugang</h1>
+        <p class="login-sub" data-i18n="loginSubtitle">Melde dich mit deinem Take Away 191 Konto an, um den Dienstplan anzusehen und zu bearbeiten.</p>
+      </div>
+
+      <div id="loginCheckingBox" class="login-checking hidden">
+        <span class="spinner" aria-hidden="true"></span>
+        <span data-i18n="loginChecking">Sitzung wird geprüft...</span>
+      </div>
+
+      <form id="gateLoginForm" class="login-form">
+        <label class="field-group">
+          <span data-i18n="cloudEmailLabel">E-Mail</span>
+          <input type="email" id="gateEmailInput" autocomplete="username" placeholder="rpn345@gmail.com" required />
+        </label>
+        <label class="field-group">
+          <span data-i18n="cloudPasswordLabel">Passwort</span>
+          <input type="password" id="gatePasswordInput" autocomplete="current-password" placeholder="••••••••" required />
+        </label>
+
+        <div id="gateErrorBox" class="login-error hidden" role="alert"></div>
+
+        <button type="submit" id="gateSubmitBtn" class="btn btn-primary login-submit-btn">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="9" width="12" height="8" rx="2"/><path stroke-linecap="round" d="M7 9V6a3 3 0 016 0v3"/></svg>
+          <span id="gateSubmitLabel" data-i18n="loginBtn">Zum Dienstplan anmelden</span>
+        </button>
+      </form>
+
+      <div class="login-footer">
+        <span>Dorfstrasse 191 · 3818 Grindelwald</span>
+        <span data-i18n="loginFooterNote">Geschützt durch Supabase Auth & Row Level Security</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Application Shell (Hidden until authenticated when Supabase is active) -->
+  <div id="appShell" class="app-shell hidden">
     <!-- Top Header -->
     <header class="app-header no-print">
       <div class="brand-block">
@@ -69,6 +120,11 @@
         <button id="btnCloud" class="btn btn-soft cloud-btn" type="button">
           <span id="cloudStatusDot" class="cloud-dot dot-local"></span>
           <span id="cloudBtnLabel" data-i18n="cloudBtnLocal">Cloud / Login</span>
+        </button>
+
+        <button id="btnHeaderSignOut" class="btn btn-ghost btn-sm hidden" type="button" title="Sign Out">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M13 15l4-5-4-5M17 10H7M10 16H5a2 2 0 01-2-2V6a2 2 0 012-2h5"/></svg>
+          <span data-i18n="signOutQuick">Abmelden</span>
         </button>
 
         <button id="btnPrint" class="btn btn-primary" type="button">

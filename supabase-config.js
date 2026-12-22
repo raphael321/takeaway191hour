@@ -1,12 +1,13 @@
 /* ==========================================================================
    Take Away 191 — Supabase Public Config
-   Fill in your Publishable Key & custom Schema name, OR configure directly
-   inside the app via the "Cloud / Login" button.
+   Uses the modern Publishable key (safe for client-side apps).
+   All tables in schema `tahour` are protected by Row Level Security (RLS)
+   and restricted strictly to `tahour.authorized_users` via Supabase Auth.
    NEVER put service_role / secret keys in frontend code!
    ========================================================================== */
 
 window.TA191_SUPABASE_CONFIG = {
   url: 'https://uxhqrfvzkugdyeeahlnb.supabase.co',
-  publishableKey: '',
-  schema: 'public' // Change to your custom schema name (also expose it in Supabase -> Project Settings -> Data API)
+  publishableKey: 'sb_publishable_UiAwCcg9Tgm91eo16p-pzA_iSN83wES',
+  schema: 'tahour'
 };

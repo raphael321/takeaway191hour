@@ -109,11 +109,44 @@
     }
   }
 
+  async function checkAuthorized() {
+    if (!client || !currentUser) return { ok: false, reason: 'no_user' };
+    const { data, error } = await client
+      .from('authorized_users')
+      .select('user_id, email, role')
+      .eq('user_id', currentUser.id)
+      .maybeSingle();
+
+    if (error) {
+      if (error.code === 'PGRST106' || (error.message && error.message.includes('schema'))) {
+        return { ok: false, reason: 'schema_not_exposed', error };
+      }
+      return { ok: false, reason: 'error', error };
+    }
+    if (!data) {
+      return { ok: false, reason: 'unauthorized' };
+    }
+    return { ok: true, profile: data };
+  }
+
   async function signIn(email, password) {
     if (!client) throw new Error('Supabase not configured');
     const { data, error } = await client.auth.signInWithPassword({ email, password });
     if (error) throw error;
     currentUser = data.user || null;
+
+    // Verify user is authorized for Take Away 191 (protects shared Supabase project)
+    const authCheck = await checkAuthorized();
+    if (!authCheck.ok) {
+      await client.auth.signOut();
+      currentUser = null;
+      emitStatus('configured');
+      const err = new Error(authCheck.reason === 'schema_not_exposed' ? 'SCHEMA_NOT_EXPOSED' : 'UNAUTHORIZED');
+      err.code = authCheck.reason;
+      err.details = authCheck.error;
+      throw err;
+    }
+
     emitStatus('connected', currentUser ? currentUser.email : '');
     return currentUser;
   }
@@ -347,6 +380,7 @@
     getConfig: () => currentConfig,
     getUser: () => currentUser,
     isConfigured: () => !!client,
+    checkAuthorized,
     saveStoredConfig,
     signIn,
     signOut,

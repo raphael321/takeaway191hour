@@ -170,7 +170,17 @@ window.TA191_I18N = {
     toastSignedOut: 'Signed out',
     toastCloudPulled: 'Latest schedule loaded from cloud',
     toastCloudPushed: 'All records saved to cloud',
-    toastCloudError: 'Cloud error: {msg}'
+    toastCloudError: 'Cloud error: {msg}',
+    // Private Login Gate
+    loginTitle: 'Private Team Access',
+    loginSubtitle: 'Sign in with your Take Away 191 account to view and manage staff schedules.',
+    loginBtn: 'Sign In to Schedule',
+    loginSigningIn: 'Signing in...',
+    loginChecking: 'Checking session...',
+    loginUnauthorized: 'This account is not authorized for Take Away 191.',
+    loginSchemaNotExposed: 'Enable schema "tahour" in Supabase → Project Settings → Data API → Exposed schemas.',
+    loginFooterNote: 'Protected by Supabase Auth & Row Level Security',
+    signOutQuick: 'Sign Out'
   },
 
   it: {
@@ -331,7 +341,17 @@ window.TA191_I18N = {
     toastSignedOut: 'Disconnesso',
     toastCloudPulled: 'Piano caricato dal cloud',
     toastCloudPushed: 'Tutti i dati salvati nel cloud',
-    toastCloudError: 'Errore cloud: {msg}'
+    toastCloudError: 'Errore cloud: {msg}',
+    // Private Login Gate
+    loginTitle: 'Accesso Riservato Team',
+    loginSubtitle: 'Accedi con il tuo account Take Away 191 per visualizzare e gestire il piano turni.',
+    loginBtn: 'Accedi al Piano Turni',
+    loginSigningIn: 'Accesso in corso...',
+    loginChecking: 'Verifica sessione...',
+    loginUnauthorized: 'Questo account non è autorizzato per Take Away 191.',
+    loginSchemaNotExposed: 'Abilita lo schema "tahour" in Supabase → Project Settings → Data API → Exposed schemas.',
+    loginFooterNote: 'Protetto da Supabase Auth & Row Level Security',
+    signOutQuick: 'Esci'
   },
 
   de: {
@@ -492,6 +512,16 @@ window.TA191_I18N = {
     toastSignedOut: 'Abgemeldet',
     toastCloudPulled: 'Aktueller Dienstplan aus Cloud geladen',
     toastCloudPushed: 'Alle Daten in der Cloud gespeichert',
-    toastCloudError: 'Cloud-Fehler: {msg}'
+    toastCloudError: 'Cloud-Fehler: {msg}',
+    // Private Login Gate
+    loginTitle: 'Geschützter Team-Zugang',
+    loginSubtitle: 'Melde dich mit deinem Take Away 191 Konto an, um den Dienstplan anzusehen und zu bearbeiten.',
+    loginBtn: 'Zum Dienstplan anmelden',
+    loginSigningIn: 'Anmeldung läuft...',
+    loginChecking: 'Sitzung wird geprüft...',
+    loginUnauthorized: 'Dieses Konto ist nicht für Take Away 191 freigeschaltet.',
+    loginSchemaNotExposed: 'Bitte Schema "tahour" in Supabase → Project Settings → Data API → Exposed schemas aktivieren.',
+    loginFooterNote: 'Geschützt durch Supabase Auth & Row Level Security',
+    signOutQuick: 'Abmelden'
   }
 };

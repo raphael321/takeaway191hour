@@ -808,6 +808,57 @@
     openModal('settingsModal');
   }
 
+  // --- Private Login Gate Control ---
+  function showLoginGate(showChecking) {
+    const gate = document.getElementById('loginGate');
+    const shell = document.getElementById('appShell');
+    const checking = document.getElementById('loginCheckingBox');
+    const form = document.getElementById('gateLoginForm');
+    if (shell) shell.classList.add('hidden');
+    if (gate) gate.classList.remove('hidden');
+    if (checking) checking.classList.toggle('hidden', !showChecking);
+    if (form) form.classList.toggle('hidden', !!showChecking);
+    const signOutBtn = document.getElementById('btnHeaderSignOut');
+    if (signOutBtn) signOutBtn.classList.add('hidden');
+  }
+
+  function showAppShell(isAuthenticatedCloud) {
+    const gate = document.getElementById('loginGate');
+    const shell = document.getElementById('appShell');
+    if (gate) gate.classList.add('hidden');
+    if (shell) shell.classList.remove('hidden');
+    const signOutBtn = document.getElementById('btnHeaderSignOut');
+    if (signOutBtn) signOutBtn.classList.toggle('hidden', !isAuthenticatedCloud);
+  }
+
+  function setGateError(msg) {
+    const box = document.getElementById('gateErrorBox');
+    if (!box) return;
+    if (!msg) {
+      box.textContent = '';
+      box.classList.add('hidden');
+    } else {
+      box.textContent = msg;
+      box.classList.remove('hidden');
+    }
+  }
+
+  async function handleFullSignOut() {
+    if (window.TA191_CLOUD) {
+      await window.TA191_CLOUD.signOut();
+    }
+    // Clear cached schedule data from localStorage for counter/shared-PC privacy
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    closePopover();
+    closeModals();
+    refreshCloudModalSections();
+    if (window.TA191_CLOUD && window.TA191_CLOUD.isConfigured()) {
+      setGateError('');
+      showLoginGate(false);
+    }
+    showToast(t('toastSignedOut'));
+  }
+
   // --- Cloud / Supabase & Login Modal ---
   function updateCloudStatusUI(status, detail) {
     cloudStatusState = status || 'local';
@@ -1340,11 +1391,41 @@
       }
     });
 
-    document.getElementById('btnCloudSignOut').addEventListener('click', async () => {
+    document.getElementById('btnCloudSignOut').addEventListener('click', handleFullSignOut);
+    document.getElementById('btnHeaderSignOut').addEventListener('click', handleFullSignOut);
+
+    // Private Login Gate submit
+    document.getElementById('gateLoginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
       if (!window.TA191_CLOUD) return;
-      await window.TA191_CLOUD.signOut();
-      refreshCloudModalSections();
-      showToast(t('toastSignedOut'));
+      const email = document.getElementById('gateEmailInput').value.trim();
+      const password = document.getElementById('gatePasswordInput').value;
+      const submitBtn = document.getElementById('gateSubmitBtn');
+      const submitLbl = document.getElementById('gateSubmitLabel');
+
+      setGateError('');
+      submitBtn.disabled = true;
+      submitLbl.textContent = t('loginSigningIn');
+
+      try {
+        await window.TA191_CLOUD.signIn(email, password);
+        document.getElementById('gatePasswordInput').value = '';
+        await pullFromCloud(false);
+        showAppShell(true);
+        refreshCloudModalSections();
+        showToast(t('toastSignedIn'));
+      } catch (err) {
+        if (err && err.code === 'schema_not_exposed') {
+          setGateError(t('loginSchemaNotExposed'));
+        } else if (err && err.code === 'unauthorized') {
+          setGateError(t('loginUnauthorized'));
+        } else {
+          setGateError((err && err.message) || 'Login failed');
+        }
+      } finally {
+        submitBtn.disabled = false;
+        submitLbl.textContent = t('loginBtn');
+      }
     });
 
     document.getElementById('btnCloudPull').addEventListener('click', () => pullFromCloud(false));
@@ -1647,16 +1728,59 @@
     currentMonth = now.getMonth();
 
     bindEvents();
-    renderAll();
+    applyTranslations();
     updateHistoryButtons();
 
-    // Initialize optional Supabase cloud sync
+    // Initialize Supabase & enforce private login gate when configured
     if (window.TA191_CLOUD) {
-      window.TA191_CLOUD.initClient(updateCloudStatusUI).then((ready) => {
-        if (ready && window.TA191_CLOUD.getUser()) {
-          pullFromCloud(true);
+      const hasConfig = !!(
+        (window.TA191_SUPABASE_CONFIG && window.TA191_SUPABASE_CONFIG.url && window.TA191_SUPABASE_CONFIG.publishableKey) ||
+        localStorage.getItem('ta191_supabase_cfg_v1')
+      );
+
+      if (hasConfig) {
+        showLoginGate(true);
+      } else {
+        renderAll();
+        showAppShell(false);
+      }
+
+      window.TA191_CLOUD.initClient(updateCloudStatusUI).then(async (ready) => {
+        if (!ready) {
+          // Offline or not configured -> fall back cleanly
+          if (hasConfig) {
+            showLoginGate(false);
+            setGateError('Unable to reach Supabase right now. Check your internet connection.');
+          } else {
+            renderAll();
+            showAppShell(false);
+          }
+          return;
+        }
+
+        if (window.TA191_CLOUD.getUser()) {
+          const check = await window.TA191_CLOUD.checkAuthorized();
+          if (check.ok) {
+            await pullFromCloud(true);
+            renderAll();
+            showAppShell(true);
+            return;
+          }
+          // Existing session isn't authorized or schema isn't exposed yet
+          await window.TA191_CLOUD.signOut();
+          showLoginGate(false);
+          if (check.reason === 'schema_not_exposed') {
+            setGateError(t('loginSchemaNotExposed'));
+          } else {
+            setGateError(t('loginUnauthorized'));
+          }
+        } else {
+          showLoginGate(false);
         }
       });
+    } else {
+      renderAll();
+      showAppShell(false);
     }
   }
 
