@@ -1,0 +1,1664 @@
+/* ==========================================================================
+   Take Away 191 — Interactive Roster Application
+   ========================================================================== */
+
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'ta191_roster_state_v1';
+  const MAX_HISTORY = 40;
+
+  // Application state
+  let state = null;
+  let currentYear = new Date().getFullYear();
+  let currentMonth = new Date().getMonth(); // 0..11
+  let editMode = 'edit'; // 'edit' | 'paint'
+  let activeStamp = null; // { kind: 'preset', presetId } | { kind: 'status', status }
+  let isPointerPainting = false;
+  let paintSnapshotTaken = false;
+  let activePopoverCell = null; // { day, empId, el }
+  let activePatternEmpId = null;
+  let cloudStatusState = 'local';
+
+  const undoStack = [];
+  const redoStack = [];
+  let toastTimer = null;
+
+  // ========================================================================
+  // HELPERS
+  // ========================================================================
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function escHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getLang() {
+    return (state && state.settings && state.settings.lang) || 'de';
+  }
+
+  function t(key, vars) {
+    const dict = window.TA191_I18N[getLang()] || window.TA191_I18N.en;
+    let text = dict[key] !== undefined ? dict[key] : (window.TA191_I18N.en[key] || key);
+    if (vars && typeof text === 'string') {
+      Object.keys(vars).forEach((k) => {
+        text = text.replace(new RegExp('\\{' + k + '\\}', 'g'), vars[k]);
+      });
+    }
+    return text;
+  }
+
+  function getMonthKey(year, monthIndex) {
+    return `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  }
+
+  function getDaysInMonth(year, monthIndex) {
+    return new Date(year, monthIndex + 1, 0).getDate();
+  }
+
+  function parseTimeToHours(timeStr) {
+    if (!timeStr || typeof timeStr !== 'string') return 0;
+    const parts = timeStr.split(':');
+    const h = parseInt(parts[0], 10);
+    const m = parseInt(parts[1] || '0', 10);
+    if (isNaN(h) || isNaN(m)) return 0;
+    return h + m / 60;
+  }
+
+  function formatCompactTime(timeStr) {
+    if (!timeStr) return '';
+    const [hStr, mStr] = timeStr.split(':');
+    const h = parseInt(hStr, 10);
+    const m = parseInt(mStr || '0', 10);
+    if (isNaN(h)) return timeStr;
+    return m === 0 ? String(h) : `${h}:${String(m).padStart(2, '0')}`;
+  }
+
+  function formatBlocks(blocks) {
+    if (!blocks || !blocks.length) return '';
+    return blocks
+      .map(([s, e]) => `${formatCompactTime(s)}-${formatCompactTime(e)}`)
+      .join(' / ');
+  }
+
+  function inferCategory(blocks) {
+    if (!blocks || !blocks.length) return 'morning';
+    if (blocks.length > 1) return 'split';
+    const startH = parseTimeToHours(blocks[0][0]);
+    if (startH >= 12.5) return 'evening';
+    if (startH >= 10) return 'midday';
+    return 'morning';
+  }
+
+  function calcEntryHours(entry) {
+    if (!entry || entry.type !== 'shift') return 0;
+    if (entry.manualHours !== null && entry.manualHours !== undefined && entry.manualHours !== '') {
+      const val = parseFloat(entry.manualHours);
+      if (!isNaN(val) && val >= 0) return val;
+    }
+    if (!entry.blocks || !entry.blocks.length) return 0;
+
+    let total = 0;
+    entry.blocks.forEach(([s, e]) => {
+      const start = parseTimeToHours(s);
+      const end = parseTimeToHours(e);
+      let diff = end - start;
+      if (diff < 0) diff += 24; // overnight
+      total += diff;
+    });
+
+    // Optional break deduction for single continuous shifts
+    if (
+      state.settings.hoursMode === 'deduct' &&
+      entry.blocks.length === 1 &&
+      total > Number(state.settings.breakThresholdHours || 6)
+    ) {
+      total = Math.max(0, total - Number(state.settings.breakDeductionMinutes || 30) / 60);
+    }
+
+    return Math.round(total * 100) / 100;
+  }
+
+  function formatHoursNumber(h) {
+    if (!h) return '0';
+    return Number.isInteger(h) ? String(h) : h.toFixed(1).replace(/\.0$/, '');
+  }
+
+  function shiftCoversAM(entry) {
+    if (!entry || entry.type !== 'shift' || !entry.blocks) return false;
+    return entry.blocks.some(([s]) => parseTimeToHours(s) < 13);
+  }
+
+  function shiftCoversPM(entry) {
+    if (!entry || entry.type !== 'shift' || !entry.blocks) return false;
+    return entry.blocks.some(([s, e]) => {
+      const start = parseTimeToHours(s);
+      const end = parseTimeToHours(e);
+      return end > 15 || end < start;
+    });
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+  }
+
+  // ========================================================================
+  // PERSISTENCE & UNDO/REDO
+  // ========================================================================
+  function createInitialState() {
+    return {
+      settings: clone(window.TA191_DEFAULTS.settings),
+      staff: clone(window.TA191_DEFAULTS.staff),
+      presets: clone(window.TA191_DEFAULTS.presets),
+      schedules: {
+        '2026-12': window.TA191_getSampleDecember2026()
+      }
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.settings && Array.isArray(parsed.staff)) {
+          // Ensure any newly added setting keys have defaults
+          parsed.settings = Object.assign({}, window.TA191_DEFAULTS.settings, parsed.settings);
+          if (!Array.isArray(parsed.presets)) parsed.presets = clone(window.TA191_DEFAULTS.presets);
+          if (!parsed.schedules) parsed.schedules = {};
+          return parsed;
+        }
+      }
+    } catch (err) {
+      console.warn('Could not load saved state:', err);
+    }
+    return createInitialState();
+  }
+
+  function saveState(skipCloud) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      console.warn('Could not save state:', err);
+    }
+    if (!skipCloud && window.TA191_CLOUD && window.TA191_CLOUD.isConfigured() && window.TA191_CLOUD.getUser()) {
+      window.TA191_CLOUD.scheduleAutoPush(() => state);
+    }
+  }
+
+  function pushHistory() {
+    undoStack.push(clone(state));
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack.length = 0;
+    updateHistoryButtons();
+  }
+
+  function undo() {
+    if (!undoStack.length) return;
+    redoStack.push(clone(state));
+    state = undoStack.pop();
+    saveState();
+    closePopover();
+    renderAll();
+    updateHistoryButtons();
+    showToast(t('toastUndo'));
+  }
+
+  function redo() {
+    if (!redoStack.length) return;
+    undoStack.push(clone(state));
+    state = redoStack.pop();
+    saveState();
+    closePopover();
+    renderAll();
+    updateHistoryButtons();
+    showToast(t('toastRedo'));
+  }
+
+  function updateHistoryButtons() {
+    document.getElementById('btnUndo').disabled = undoStack.length === 0;
+    document.getElementById('btnRedo').disabled = redoStack.length === 0;
+  }
+
+  // ========================================================================
+  // SCHEDULE DATA MUTATION
+  // ========================================================================
+  function getMonthData(year, monthIndex) {
+    const key = getMonthKey(year, monthIndex);
+    return state.schedules[key] || {};
+  }
+
+  function setCellEntry(day, empId, entry) {
+    const key = getMonthKey(currentYear, currentMonth);
+    if (!state.schedules[key]) state.schedules[key] = {};
+    const dKey = String(day);
+    if (!state.schedules[key][dKey]) state.schedules[key][dKey] = {};
+
+    if (!entry) {
+      delete state.schedules[key][dKey][empId];
+      if (Object.keys(state.schedules[key][dKey]).length === 0) {
+        delete state.schedules[key][dKey];
+      }
+    } else {
+      state.schedules[key][dKey][empId] = clone(entry);
+    }
+  }
+
+  function getCellEntry(day, empId) {
+    const m = getMonthData(currentYear, currentMonth);
+    return (m[String(day)] && m[String(day)][empId]) || null;
+  }
+
+  function buildStampEntry(stamp) {
+    if (!stamp) return null;
+    if (stamp.kind === 'status') {
+      if (stamp.status === 'clear') return null;
+      return window.TA191_makeStatus(stamp.status);
+    }
+    if (stamp.kind === 'preset') {
+      const preset = state.presets.find((p) => p.id === stamp.presetId);
+      if (!preset) return null;
+      return window.TA191_makeShift(clone(preset.blocks), preset.category || inferCategory(preset.blocks));
+    }
+    return null;
+  }
+
+  // ========================================================================
+  // RENDERING: I18N, HEADER, PALETTE, TABLE, KPIS, PRINT
+  // ========================================================================
+  function applyTranslations() {
+    const lang = getLang();
+    document.documentElement.lang = lang;
+
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      el.textContent = t(key);
+    });
+
+    // Placeholders
+    document.getElementById('popNote').placeholder = t('notePlaceholder');
+    document.getElementById('popManualHours').placeholder = t('manualHoursPlaceholder');
+    document.getElementById('newStaffName').placeholder = t('staffNamePlaceholder');
+    document.getElementById('newStaffRole').placeholder = t('staffRolePlaceholder');
+    document.getElementById('newStaffTarget').placeholder = t('staffTargetPlaceholder');
+    document.getElementById('newPresetLabel').placeholder = t('presetLabelPlaceholder');
+
+    // Language switcher buttons
+    document.querySelectorAll('.lang-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.lang === lang);
+    });
+
+    // Shop branding
+    document.getElementById('shopNameDisplay').textContent = state.settings.shopName;
+    document.getElementById('shopSubtitleDisplay').textContent = state.settings.shopSubtitle;
+    document.title = `${state.settings.shopName} — ${t('appSubtitle')}`;
+
+    renderMonthSelectors();
+    updateModeUI();
+    updateCloudStatusUI(cloudStatusState);
+  }
+
+  function renderMonthSelectors() {
+    const monthSel = document.getElementById('selectMonth');
+    const yearSel = document.getElementById('selectYear');
+    const months = t('months');
+
+    monthSel.innerHTML = months
+      .map((name, idx) => `<option value="${idx}" ${idx === currentMonth ? 'selected' : ''}>${escHtml(name)}</option>`)
+      .join('');
+
+    const startY = Math.min(currentYear - 2, 2024);
+    const endY = Math.max(currentYear + 3, 2030);
+    let yHtml = '';
+    for (let y = startY; y <= endY; y++) {
+      yHtml += `<option value="${y}" ${y === currentYear ? 'selected' : ''}>${y}</option>`;
+    }
+    yearSel.innerHTML = yHtml;
+  }
+
+  function updateModeUI() {
+    const isPaint = editMode === 'paint';
+    document.body.classList.toggle('paint-mode-active', isPaint);
+    document.getElementById('btnModeEdit').classList.toggle('active', !isPaint);
+    document.getElementById('btnModePaint').classList.toggle('active', isPaint);
+
+    const hintEl = document.getElementById('modeHintText');
+    hintEl.textContent = isPaint ? t('paintHint') : t('editHint');
+    hintEl.classList.toggle('paint-active', isPaint);
+
+    renderPaintPalette();
+  }
+
+  function renderPaintPalette() {
+    const wrap = document.getElementById('paintPalette');
+    const items = [];
+
+    state.presets.forEach((p) => {
+      const active = editMode === 'paint' && activeStamp && activeStamp.kind === 'preset' && activeStamp.presetId === p.id;
+      const cat = p.category || inferCategory(p.blocks);
+      items.push(
+        `<button type="button" class="stamp-pill cat-${escHtml(cat)} ${active ? 'active' : ''}" data-stamp-preset="${escHtml(p.id)}">${escHtml(p.label || formatBlocks(p.blocks))}</button>`
+      );
+    });
+
+    const statuses = [
+      { id: 'off', label: `${t('statusOffShort')} ${t('statusOff')}`, cls: 'cat-off' },
+      { id: 'vacation', label: t('statusVacation'), cls: 'cat-vacation' },
+      { id: 'sick', label: t('statusSick'), cls: 'cat-sick' },
+      { id: 'clear', label: t('statusClear'), cls: 'cat-clear' }
+    ];
+
+    statuses.forEach((s) => {
+      const active = editMode === 'paint' && activeStamp && activeStamp.kind === 'status' && activeStamp.status === s.id;
+      items.push(
+        `<button type="button" class="stamp-pill ${s.cls} ${active ? 'active' : ''}" data-stamp-status="${s.id}">${escHtml(s.label)}</button>`
+      );
+    });
+
+    wrap.innerHTML = items.join('');
+  }
+
+  function renderEntryHTML(entry) {
+    if (!entry) return '';
+    let badgeHtml = '';
+    if (entry.type === 'off') {
+      badgeHtml = `<span class="shift-badge type-off">${escHtml(t('statusOffShort'))}</span>`;
+    } else if (entry.type === 'vacation') {
+      badgeHtml = `<span class="shift-badge type-vacation">${escHtml(t('statusVacationShort'))}</span>`;
+    } else if (entry.type === 'sick') {
+      badgeHtml = `<span class="shift-badge type-sick">${escHtml(t('statusSickShort'))}</span>`;
+    } else if (entry.type === 'shift') {
+      const cat = entry.category || inferCategory(entry.blocks);
+      const label = formatBlocks(entry.blocks);
+      badgeHtml = `<span class="shift-badge cat-${escHtml(cat)}">${escHtml(label)}</span>`;
+    }
+
+    const noteHtml = entry.note
+      ? `<span class="cell-note-dot" title="${escHtml(entry.note)}"></span><span class="cell-note-sub">${escHtml(entry.note)}</span>`
+      : '';
+
+    return badgeHtml + noteHtml;
+  }
+
+  function renderTable() {
+    const daysCount = getDaysInMonth(currentYear, currentMonth);
+    const weekdays = t('weekdaysShort');
+    const monthData = getMonthData(currentYear, currentMonth);
+    const showCoverage = !!state.settings.showCoverage;
+    const showSummary = !!state.settings.showSummaryRow;
+
+    document.body.classList.toggle('hide-print-totals', !state.settings.showPrintTotals);
+
+    const today = new Date();
+    const isCurrentMonthToday = today.getFullYear() === currentYear && today.getMonth() === currentMonth;
+    const todayDay = today.getDate();
+
+    // 1. THEAD
+    const headCols = [
+      `<th class="col-date">${escHtml(t('dateCol'))}</th>`
+    ];
+    state.staff.forEach((emp) => {
+      headCols.push(`
+        <th>
+          <button type="button" class="emp-th-btn" data-emp-pattern="${escHtml(emp.id)}" title="${escHtml(t('staffQuickPattern'))}">
+            <span class="emp-th-top">
+              <span class="emp-dot" style="background:${escHtml(emp.color || '#1F4E3D')}"></span>
+              <span>${escHtml(emp.name)}</span>
+            </span>
+            ${emp.role ? `<span class="emp-th-role">${escHtml(emp.role)}</span>` : ''}
+          </button>
+        </th>
+      `);
+    });
+    headCols.push(
+      `<th class="col-add-emp no-print"><button type="button" class="btn-add-col" id="btnQuickAddStaff" title="${escHtml(t('addStaffBtn'))}">+</button></th>`
+    );
+    if (showCoverage) {
+      headCols.push(`<th class="col-coverage no-print">${escHtml(t('coverageCol'))}</th>`);
+    }
+    document.getElementById('rosterHead').innerHTML = `<tr>${headCols.join('')}</tr>`;
+
+    // 2. TBODY + Accumulators
+    const empStats = {};
+    state.staff.forEach((emp) => {
+      empStats[emp.id] = { hours: 0, workDays: 0, offDays: 0, vacDays: 0 };
+    });
+
+    let totalMonthHours = 0;
+    let totalStaffDaysWorked = 0;
+    let activeScheduledDays = 0;
+
+    const bodyRows = [];
+    for (let day = 1; day <= daysCount; day++) {
+      const dateObj = new Date(currentYear, currentMonth, day);
+      const dow = dateObj.getDay(); // 0=Sun, 6=Sat
+      const isWeekend = dow === 0 || dow === 6;
+      const isToday = isCurrentMonthToday && day === todayDay;
+
+      const dayMap = monthData[String(day)] || {};
+      let dayAM = 0;
+      let dayPM = 0;
+      let dayWorkers = 0;
+
+      const cells = [
+        `<td class="cell-date">
+          <div class="date-inner">
+            <span class="date-num">${String(day).padStart(2, '0')}</span>
+            <span class="date-wd">${escHtml(weekdays[dow])}</span>
+          </div>
+        </td>`
+      ];
+
+      state.staff.forEach((emp) => {
+        const entry = dayMap[emp.id] || null;
+        if (entry) {
+          if (entry.type === 'shift') {
+            const h = calcEntryHours(entry);
+            empStats[emp.id].hours += h;
+            empStats[emp.id].workDays += 1;
+            totalMonthHours += h;
+            dayWorkers += 1;
+            if (shiftCoversAM(entry)) dayAM += 1;
+            if (shiftCoversPM(entry)) dayPM += 1;
+          } else if (entry.type === 'off') {
+            empStats[emp.id].offDays += 1;
+          } else if (entry.type === 'vacation') {
+            empStats[emp.id].vacDays += 1;
+          }
+        }
+
+        const selectedCls =
+          activePopoverCell && activePopoverCell.day === day && activePopoverCell.empId === emp.id
+            ? 'is-selected'
+            : '';
+
+        cells.push(
+          `<td class="shift-cell ${selectedCls}" data-day="${day}" data-emp="${escHtml(emp.id)}">${renderEntryHTML(entry)}</td>`
+        );
+      });
+
+      if (dayWorkers > 0) {
+        activeScheduledDays += 1;
+        totalStaffDaysWorked += dayWorkers;
+      }
+
+      cells.push(`<td class="col-add-emp no-print"></td>`);
+
+      if (showCoverage) {
+        cells.push(`
+          <td class="cell-coverage no-print">
+            <div class="cov-chips">
+              <span class="cov-pill ${dayAM ? 'cov-am' : 'cov-zero'}">${escHtml(t('amShort'))}:${dayAM}</span>
+              <span class="cov-pill ${dayPM ? 'cov-pm' : 'cov-zero'}">${escHtml(t('pmShort'))}:${dayPM}</span>
+            </div>
+          </td>
+        `);
+      }
+
+      const rowCls = [isWeekend ? 'is-weekend' : '', isToday ? 'is-today' : ''].filter(Boolean).join(' ');
+      bodyRows.push(`<tr class="${rowCls}">${cells.join('')}</tr>`);
+    }
+
+    document.getElementById('rosterBody').innerHTML = bodyRows.join('');
+
+    // 3. TFOOT Summary
+    const footEl = document.getElementById('rosterFoot');
+    if (showSummary) {
+      const footCells = [`<td class="foot-label">${escHtml(t('summaryHours'))}</td>`];
+      state.staff.forEach((emp) => {
+        const st = empStats[emp.id];
+        const hoursRounded = Math.round(st.hours * 100) / 100;
+        let targetHtml = '';
+        if (emp.targetHours && Number(emp.targetHours) > 0) {
+          const diff = Math.round((hoursRounded - Number(emp.targetHours)) * 10) / 10;
+          const sign = diff > 0 ? '+' : '';
+          targetHtml = `<span class="foot-target ${diff > 0 ? 'over' : 'ok'}">${sign}${diff}h</span>`;
+        }
+        footCells.push(`
+          <td>
+            <div class="foot-hours">${formatHoursNumber(hoursRounded)} ${escHtml(t('hoursUnit'))}</div>
+            <div class="foot-meta">
+              <span>${st.workDays}${escHtml(t('daysUnit'))}</span>
+              <span>· ${escHtml(t('statusOffShort'))}:${st.offDays}</span>
+              ${st.vacDays ? `<span>· ${escHtml(t('summaryVacation').slice(0, 3))}:${st.vacDays}</span>` : ''}
+            </div>
+            ${targetHtml}
+          </td>
+        `);
+      });
+      footCells.push(`<td class="col-add-emp no-print"></td>`);
+      if (showCoverage) {
+        footCells.push(`<td class="cell-coverage no-print"><strong>${formatHoursNumber(Math.round(totalMonthHours * 10) / 10)}h</strong></td>`);
+      }
+      footEl.innerHTML = `<tr>${footCells.join('')}</tr>`;
+    } else {
+      footEl.innerHTML = '';
+    }
+
+    // 4. KPIs
+    document.getElementById('kpiStaffCount').textContent = String(state.staff.length);
+    document.getElementById('kpiTotalHours').textContent = `${formatHoursNumber(Math.round(totalMonthHours * 10) / 10)} ${t('hoursUnit')}`;
+    const avgDaily = activeScheduledDays ? (totalStaffDaysWorked / activeScheduledDays).toFixed(1) : '0';
+    document.getElementById('kpiAvgDaily').textContent = avgDaily;
+
+    // 5. Print Header / Footer
+    const monthName = t('months')[currentMonth];
+    const startStr = `01. ${monthName}`;
+    const endStr = `${String(daysCount).padStart(2, '0')}. ${monthName} ${currentYear}`;
+    document.getElementById('printShopName').textContent = state.settings.shopName;
+    document.getElementById('printShopSub').textContent = state.settings.shopSubtitle;
+    document.getElementById('printTitleRange').textContent = `${t('printHeaderPrefix')} · ${t('printRange', { start: startStr, end: endStr })}`;
+    document.getElementById('printLegend').textContent = `${t('statusOffShort')} = ${t('statusOff')} · ${t('statusVacationShort')} = ${t('statusVacation')}`;
+    document.getElementById('printFooterLeft').textContent = t('printFooterNote');
+    document.getElementById('printFooterRight').textContent = new Date().toLocaleDateString();
+  }
+
+  function renderAll() {
+    applyTranslations();
+    renderTable();
+  }
+
+  // ========================================================================
+  // CELL POPOVER (CLICK TO EDIT)
+  // ========================================================================
+  function openPopover(day, empId, cellEl) {
+    const emp = state.staff.find((e) => e.id === empId);
+    if (!emp) return;
+
+    // Remove previous highlight
+    document.querySelectorAll('.shift-cell.is-selected').forEach((el) => el.classList.remove('is-selected'));
+    cellEl.classList.add('is-selected');
+    activePopoverCell = { day, empId, el: cellEl };
+
+    const dateObj = new Date(currentYear, currentMonth, day);
+    const wd = t('weekdaysShort')[dateObj.getDay()];
+    const mName = t('months')[currentMonth];
+
+    document.getElementById('popEmpName').textContent = emp.name;
+    document.getElementById('popDateLabel').textContent = `${wd}, ${day} ${mName}`;
+
+    // Render quick preset chips inside popover
+    const presetGrid = document.getElementById('popPresetGrid');
+    presetGrid.innerHTML = state.presets
+      .map((p) => {
+        const cat = p.category || inferCategory(p.blocks);
+        const label = p.label || formatBlocks(p.blocks);
+        const span = label.length > 9 ? 'span-2' : '';
+        return `<button type="button" class="pop-chip cat-${escHtml(cat)} ${span}" data-pop-preset="${escHtml(p.id)}">${escHtml(label)}</button>`;
+      })
+      .join('');
+
+    // Populate custom form from existing cell entry
+    const entry = getCellEntry(day, empId);
+    const splitToggle = document.getElementById('popSplitToggle');
+    const block2Row = document.getElementById('popBlock2Row');
+
+    if (entry && entry.type === 'shift' && entry.blocks && entry.blocks.length) {
+      document.getElementById('popStart1').value = entry.blocks[0][0] || '08:00';
+      document.getElementById('popEnd1').value = entry.blocks[0][1] || '17:00';
+      const isSplit = entry.blocks.length > 1;
+      splitToggle.checked = isSplit;
+      block2Row.classList.toggle('hidden', !isSplit);
+      if (isSplit) {
+        document.getElementById('popStart2').value = entry.blocks[1][0] || '17:00';
+        document.getElementById('popEnd2').value = entry.blocks[1][1] || '22:00';
+      }
+      document.getElementById('popManualHours').value = entry.manualHours !== null && entry.manualHours !== undefined ? entry.manualHours : '';
+      document.getElementById('popNote').value = entry.note || '';
+    } else {
+      document.getElementById('popStart1').value = '08:00';
+      document.getElementById('popEnd1').value = '17:00';
+      splitToggle.checked = false;
+      block2Row.classList.add('hidden');
+      document.getElementById('popStart2').value = '17:00';
+      document.getElementById('popEnd2').value = '22:00';
+      document.getElementById('popManualHours').value = '';
+      document.getElementById('popNote').value = (entry && entry.note) || '';
+    }
+
+    // Reset range controls
+    const daysInMonth = getDaysInMonth(currentYear, currentMonth);
+    document.getElementById('popRangeToggle').checked = false;
+    document.getElementById('popRangeInputs').classList.add('hidden');
+    const endDayInput = document.getElementById('popRangeEndDay');
+    endDayInput.min = day;
+    endDayInput.max = daysInMonth;
+    endDayInput.value = Math.min(daysInMonth, day + 4);
+
+    // Position smartly inside viewport
+    const pop = document.getElementById('cellPopover');
+    pop.classList.remove('hidden');
+
+    const rect = cellEl.getBoundingClientRect();
+    const popW = pop.offsetWidth || 326;
+    const popH = pop.offsetHeight || 420;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = rect.right + 10;
+    if (left + popW > vw - 12) {
+      left = rect.left - popW - 10;
+    }
+    if (left < 12) {
+      left = Math.max(12, Math.min(vw - popW - 12, rect.left));
+    }
+
+    let top = rect.top - 24;
+    if (top + popH > vh - 12) {
+      top = vh - popH - 12;
+    }
+    if (top < 12) top = 12;
+
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+
+  function closePopover() {
+    document.getElementById('cellPopover').classList.add('hidden');
+    document.querySelectorAll('.shift-cell.is-selected').forEach((el) => el.classList.remove('is-selected'));
+    activePopoverCell = null;
+  }
+
+  function applyEntryToPopoverTarget(entry) {
+    if (!activePopoverCell) return;
+    const { day, empId } = activePopoverCell;
+    const rangeOn = document.getElementById('popRangeToggle').checked;
+    const maxDay = getDaysInMonth(currentYear, currentMonth);
+    let endDay = day;
+    if (rangeOn) {
+      const parsed = parseInt(document.getElementById('popRangeEndDay').value, 10);
+      if (!isNaN(parsed)) {
+        endDay = Math.max(day, Math.min(maxDay, parsed));
+      }
+    }
+
+    pushHistory();
+    for (let d = day; d <= endDay; d++) {
+      setCellEntry(d, empId, entry);
+    }
+    saveState();
+    closePopover();
+    renderTable();
+  }
+
+  // ========================================================================
+  // MODALS: STAFF, WEEKLY PATTERN, PRESETS, SETTINGS
+  // ========================================================================
+  function openModal(id) {
+    closePopover();
+    document.getElementById('modalBackdrop').classList.remove('hidden');
+    document.querySelectorAll('.modal').forEach((m) => m.classList.add('hidden'));
+    document.getElementById(id).classList.remove('hidden');
+  }
+
+  function closeModals() {
+    document.getElementById('modalBackdrop').classList.add('hidden');
+    document.querySelectorAll('.modal').forEach((m) => m.classList.add('hidden'));
+    activePatternEmpId = null;
+  }
+
+  // --- Staff Modal ---
+  function renderStaffModal() {
+    const container = document.getElementById('staffListContainer');
+    container.innerHTML = state.staff
+      .map((emp, idx) => `
+        <div class="list-row" data-staff-id="${escHtml(emp.id)}">
+          <input type="color" class="st-color" value="${escHtml(emp.color || '#1F4E3D')}" title="Color" />
+          <input type="text" class="st-name" value="${escHtml(emp.name)}" maxlength="28" />
+          <input type="text" class="st-role" value="${escHtml(emp.role || '')}" placeholder="${escHtml(t('staffRolePlaceholder'))}" maxlength="32" />
+          <input type="number" class="st-target" value="${emp.targetHours || ''}" min="0" max="350" placeholder="h/mo" />
+          <div class="row-actions">
+            <button type="button" class="icon-btn-xs" data-staff-move="-1" ${idx === 0 ? 'disabled' : ''} title="${escHtml(t('moveLeft'))}">↑</button>
+            <button type="button" class="icon-btn-xs" data-staff-move="1" ${idx === state.staff.length - 1 ? 'disabled' : ''} title="${escHtml(t('moveRight'))}">↓</button>
+            <button type="button" class="icon-btn-xs" data-staff-pattern="${escHtml(emp.id)}" title="${escHtml(t('staffQuickPattern'))}">▦</button>
+            <button type="button" class="icon-btn-xs" data-staff-del="${escHtml(emp.id)}" title="${escHtml(t('removeStaff'))}" style="color:var(--pomodoro)">✕</button>
+          </div>
+        </div>
+      `)
+      .join('');
+  }
+
+  // --- Weekly Pattern Modal ---
+  function openPatternModal(empId) {
+    const emp = state.staff.find((e) => e.id === empId);
+    if (!emp) return;
+    activePatternEmpId = empId;
+
+    document.getElementById('patternModalTitle').textContent = t('patternModalTitle', { name: emp.name });
+
+    // Monday (1) .. Saturday (6), Sunday (0)
+    const dayOrder = [1, 2, 3, 4, 5, 6, 0];
+    const wdFull = t('weekdaysFull');
+
+    const optionItems = [
+      `<option value="">${escHtml(t('keepEmpty'))}</option>`,
+      ...state.presets.map((p) => `<option value="preset:${escHtml(p.id)}">${escHtml(p.label || formatBlocks(p.blocks))}</option>`),
+      `<option value="status:off">${escHtml(t('statusOffShort'))} — ${escHtml(t('statusOff'))}</option>`,
+      `<option value="status:vacation">${escHtml(t('statusVacation'))}</option>`,
+      `<option value="status:clear">${escHtml(t('statusClear'))}</option>`
+    ].join('');
+
+    const container = document.getElementById('patternDaysContainer');
+    container.innerHTML = dayOrder
+      .map((dow) => {
+        const isWknd = dow === 0 || dow === 6;
+        return `
+          <div class="pattern-day-row ${isWknd ? 'is-wknd' : ''}">
+            <label for="patDay_${dow}">${escHtml(wdFull[dow])}</label>
+            <select id="patDay_${dow}" data-pat-dow="${dow}">${optionItems}</select>
+          </div>
+        `;
+      })
+      .join('');
+
+    openModal('patternModal');
+  }
+
+  // --- Presets Modal ---
+  function renderPresetsModal() {
+    const container = document.getElementById('presetsListContainer');
+    container.innerHTML = state.presets
+      .map((p, idx) => {
+        const cat = p.category || inferCategory(p.blocks);
+        return `
+          <div class="preset-row" data-preset-id="${escHtml(p.id)}">
+            <div class="preset-row-info">
+              <span class="stamp-pill cat-${escHtml(cat)}">${escHtml(p.label || formatBlocks(p.blocks))}</span>
+              <span class="preset-row-blocks">${escHtml(formatBlocks(p.blocks))}</span>
+            </div>
+            <div class="row-actions">
+              <button type="button" class="icon-btn-xs" data-preset-move="-1" ${idx === 0 ? 'disabled' : ''}>↑</button>
+              <button type="button" class="icon-btn-xs" data-preset-move="1" ${idx === state.presets.length - 1 ? 'disabled' : ''}>↓</button>
+              <button type="button" class="icon-btn-xs" data-preset-del="${escHtml(p.id)}" style="color:var(--pomodoro)">✕</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // --- Settings Modal ---
+  function openSettingsModal() {
+    const s = state.settings;
+    document.getElementById('setShopName').value = s.shopName || 'Take Away 191';
+    document.getElementById('setShopSub').value = s.shopSubtitle || '';
+
+    document.querySelectorAll('input[name="hoursMode"]').forEach((r) => {
+      r.checked = r.value === (s.hoursMode || 'direct');
+    });
+    document.getElementById('breakSettingsWrap').classList.toggle('hidden', s.hoursMode !== 'deduct');
+    document.getElementById('setBreakThreshold').value = s.breakThresholdHours || 6;
+    document.getElementById('setBreakMinutes').value = s.breakDeductionMinutes || 30;
+
+    document.getElementById('setShowCoverage').checked = !!s.showCoverage;
+    document.getElementById('setShowSummaryRow').checked = !!s.showSummaryRow;
+    document.getElementById('setShowPrintTotals').checked = !!s.showPrintTotals;
+
+    openModal('settingsModal');
+  }
+
+  // --- Cloud / Supabase & Login Modal ---
+  function updateCloudStatusUI(status, detail) {
+    cloudStatusState = status || 'local';
+    const dot = document.getElementById('cloudStatusDot');
+    const lbl = document.getElementById('cloudBtnLabel');
+    if (!dot || !lbl) return;
+
+    dot.className = 'cloud-dot dot-' + cloudStatusState;
+    if (cloudStatusState === 'synced' || cloudStatusState === 'connected') {
+      lbl.textContent = t('cloudBtnSynced');
+    } else if (cloudStatusState === 'syncing') {
+      lbl.textContent = t('cloudBtnSyncing');
+    } else if (cloudStatusState === 'configured') {
+      lbl.textContent = t('cloudBtnSignIn');
+    } else if (cloudStatusState === 'error' || cloudStatusState === 'offline') {
+      lbl.textContent = t('cloudBtnError');
+    } else {
+      lbl.textContent = t('cloudBtnLocal');
+    }
+
+    const btn = document.getElementById('btnCloud');
+    if (btn) btn.title = detail || lbl.textContent;
+    refreshCloudModalSections();
+  }
+
+  function refreshCloudModalSections() {
+    if (!window.TA191_CLOUD) return;
+    const cfg = window.TA191_CLOUD.getConfig();
+    const user = window.TA191_CLOUD.getUser();
+    const isConfigured = window.TA191_CLOUD.isConfigured();
+
+    const authWrap = document.getElementById('cloudAuthWrap');
+    const syncWrap = document.getElementById('cloudSyncWrap');
+    const loginForm = document.getElementById('cloudLoginForm');
+    const userBox = document.getElementById('cloudUserBox');
+    const disconnectBtn = document.getElementById('btnCloudDisconnect');
+
+    if (disconnectBtn) disconnectBtn.classList.toggle('hidden', !cfg || cfg.source === 'file');
+    if (authWrap) authWrap.classList.toggle('hidden', !isConfigured);
+    if (syncWrap) syncWrap.classList.toggle('hidden', !isConfigured || !user);
+
+    if (loginForm && userBox) {
+      loginForm.classList.toggle('hidden', !!user);
+      userBox.classList.toggle('hidden', !user);
+      if (user) {
+        document.getElementById('cloudUserEmail').textContent = user.email || '';
+      }
+    }
+  }
+
+  function openCloudModal() {
+    if (window.TA191_CLOUD) {
+      const cfg = window.TA191_CLOUD.getConfig();
+      const fileCfg = window.TA191_SUPABASE_CONFIG || {};
+      document.getElementById('cloudUrlInput').value = (cfg && cfg.url) || fileCfg.url || '';
+      document.getElementById('cloudKeyInput').value = (cfg && cfg.publishableKey) || fileCfg.publishableKey || '';
+      document.getElementById('cloudSchemaInput').value = (cfg && cfg.schema) || fileCfg.schema || 'public';
+    }
+    refreshCloudModalSections();
+    openModal('cloudModal');
+  }
+
+  async function pullFromCloud(silentIfEmpty) {
+    if (!window.TA191_CLOUD || !window.TA191_CLOUD.isConfigured()) return;
+    try {
+      const remote = await window.TA191_CLOUD.pullState();
+      if (remote) {
+        state = remote;
+        saveState(true);
+        renderAll();
+        if (!silentIfEmpty) showToast(t('toastCloudPulled'));
+      } else if (!silentIfEmpty) {
+        // DB is empty -> push current initial staff & schedule up
+        await window.TA191_CLOUD.pushState(state);
+        showToast(t('toastCloudPushed'));
+      }
+    } catch (err) {
+      showToast(t('toastCloudError', { msg: err.message || 'Pull failed' }));
+    }
+  }
+
+  // ========================================================================
+  // TOOLS: COPY MONTH, EXPORT JSON/CSV, IMPORT JSON, CLEAR, LOAD DEMO
+  // ========================================================================
+  function copyFromPreviousMonth() {
+    let prevY = currentYear;
+    let prevM = currentMonth - 1;
+    if (prevM < 0) {
+      prevM = 11;
+      prevY -= 1;
+    }
+    const prevKey = getMonthKey(prevY, prevM);
+    const prevData = state.schedules[prevKey];
+    const months = t('months');
+
+    if (!prevData || Object.keys(prevData).length === 0) {
+      showToast(t('noPrevMonthData', { prevMonth: months[prevM], prevYear: prevY }));
+      return;
+    }
+
+    const ok = confirm(
+      t('confirmCopyPrevMonth', {
+        prevMonth: months[prevM],
+        prevYear: prevY,
+        month: months[currentMonth],
+        year: currentYear
+      })
+    );
+    if (!ok) return;
+
+    pushHistory();
+    const daysInCurr = getDaysInMonth(currentYear, currentMonth);
+    const targetKey = getMonthKey(currentYear, currentMonth);
+    const copied = {};
+    for (let d = 1; d <= daysInCurr; d++) {
+      if (prevData[String(d)]) {
+        copied[String(d)] = clone(prevData[String(d)]);
+      }
+    }
+    state.schedules[targetKey] = copied;
+    saveState();
+    renderTable();
+    showToast(t('toastCopied'));
+  }
+
+  function exportJsonBackup() {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `takeaway191-schedule-backup-${getMonthKey(currentYear, currentMonth)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(t('toastExported'));
+  }
+
+  function exportCsvMonth() {
+    const daysCount = getDaysInMonth(currentYear, currentMonth);
+    const monthData = getMonthData(currentYear, currentMonth);
+    const weekdays = t('weekdaysShort');
+    const sep = ';'; // semicolon opens cleanly in Swiss/European Excel
+
+    const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+    const header = [
+      t('dateCol'),
+      'Day',
+      ...state.staff.map((e) => e.name)
+    ].map(csvEscape).join(sep);
+
+    const rows = [header];
+    const totals = {};
+    state.staff.forEach((e) => { totals[e.id] = 0; });
+
+    for (let d = 1; d <= daysCount; d++) {
+      const dow = new Date(currentYear, currentMonth, d).getDay();
+      const dayMap = monthData[String(d)] || {};
+      const row = [
+        `${String(d).padStart(2, '0')}.${String(currentMonth + 1).padStart(2, '0')}.${currentYear}`,
+        weekdays[dow]
+      ];
+      state.staff.forEach((emp) => {
+        const entry = dayMap[emp.id];
+        if (!entry) {
+          row.push('');
+        } else if (entry.type === 'off') {
+          row.push(t('statusOffShort'));
+        } else if (entry.type === 'vacation') {
+          row.push(t('statusVacationShort'));
+        } else if (entry.type === 'sick') {
+          row.push(t('statusSickShort'));
+        } else {
+          totals[emp.id] += calcEntryHours(entry);
+          const lbl = formatBlocks(entry.blocks);
+          row.push(entry.note ? `${lbl} (${entry.note})` : lbl);
+        }
+      });
+      rows.push(row.map(csvEscape).join(sep));
+    }
+
+    const totalRow = [
+      t('summaryHours'),
+      '',
+      ...state.staff.map((e) => `${formatHoursNumber(Math.round(totals[e.id] * 100) / 100)}h`)
+    ].map(csvEscape).join(sep);
+    rows.push(totalRow);
+
+    const bom = '\uFEFF';
+    const blob = new Blob([bom + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `takeaway191-${getMonthKey(currentYear, currentMonth)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(t('toastCsvExported'));
+  }
+
+  function importJsonBackup(file) {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parsed = JSON.parse(ev.target.result);
+        if (!parsed || !Array.isArray(parsed.staff) || !parsed.schedules) {
+          throw new Error('Missing fields');
+        }
+        pushHistory();
+        state = {
+          settings: Object.assign({}, window.TA191_DEFAULTS.settings, parsed.settings || {}),
+          staff: parsed.staff,
+          presets: Array.isArray(parsed.presets) ? parsed.presets : clone(window.TA191_DEFAULTS.presets),
+          schedules: parsed.schedules
+        };
+        saveState();
+        renderAll();
+        showToast(t('toastImported'));
+      } catch (err) {
+        showToast(t('toastImportError'));
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function clearCurrentMonth() {
+    const monthName = t('months')[currentMonth];
+    if (!confirm(t('confirmClearMonth', { month: monthName, year: currentYear }))) return;
+    pushHistory();
+    delete state.schedules[getMonthKey(currentYear, currentMonth)];
+    saveState();
+    renderTable();
+    showToast(t('toastCleared'));
+  }
+
+  function loadDecemberDemo() {
+    if (!confirm(t('confirmLoadDemo'))) return;
+    pushHistory();
+    // Ensure default staff exist if user deleted them all
+    if (!state.staff.length) {
+      state.staff = clone(window.TA191_DEFAULTS.staff);
+    } else {
+      const existingIds = new Set(state.staff.map((e) => e.id));
+      window.TA191_DEFAULTS.staff.forEach((defEmp) => {
+        if (!existingIds.has(defEmp.id)) {
+          state.staff.push(clone(defEmp));
+        }
+      });
+    }
+    state.schedules['2026-12'] = window.TA191_getSampleDecember2026();
+    currentYear = 2026;
+    currentMonth = 11;
+    saveState();
+    renderAll();
+    showToast(t('toastDemoLoaded'));
+  }
+
+  // ========================================================================
+  // EVENT WIRING
+  // ========================================================================
+  function bindEvents() {
+    // Month navigation
+    document.getElementById('btnPrevMonth').addEventListener('click', () => {
+      currentMonth -= 1;
+      if (currentMonth < 0) { currentMonth = 11; currentYear -= 1; }
+      closePopover();
+      renderMonthSelectors();
+      renderTable();
+    });
+
+    document.getElementById('btnNextMonth').addEventListener('click', () => {
+      currentMonth += 1;
+      if (currentMonth > 11) { currentMonth = 0; currentYear += 1; }
+      closePopover();
+      renderMonthSelectors();
+      renderTable();
+    });
+
+    document.getElementById('selectMonth').addEventListener('change', (e) => {
+      currentMonth = parseInt(e.target.value, 10);
+      closePopover();
+      renderTable();
+    });
+
+    document.getElementById('selectYear').addEventListener('change', (e) => {
+      currentYear = parseInt(e.target.value, 10);
+      closePopover();
+      renderTable();
+    });
+
+    document.getElementById('btnToday').addEventListener('click', () => {
+      const now = new Date();
+      currentYear = now.getFullYear();
+      currentMonth = now.getMonth();
+      closePopover();
+      renderMonthSelectors();
+      renderTable();
+    });
+
+    // Language switch
+    document.querySelectorAll('.lang-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.settings.lang = btn.dataset.lang;
+        saveState();
+        closePopover();
+        renderAll();
+      });
+    });
+
+    // Undo / Redo / Print
+    document.getElementById('btnUndo').addEventListener('click', undo);
+    document.getElementById('btnRedo').addEventListener('click', redo);
+    document.getElementById('btnPrint').addEventListener('click', () => {
+      closePopover();
+      window.print();
+    });
+
+    // Edit Mode / Paint Mode
+    document.getElementById('btnModeEdit').addEventListener('click', () => {
+      editMode = 'edit';
+      updateModeUI();
+    });
+
+    document.getElementById('btnModePaint').addEventListener('click', () => {
+      editMode = 'paint';
+      if (!activeStamp && state.presets.length) {
+        activeStamp = { kind: 'preset', presetId: state.presets[0].id };
+      }
+      closePopover();
+      updateModeUI();
+    });
+
+    // Paint palette clicks (clicking any chip selects it & enters paint mode)
+    document.getElementById('paintPalette').addEventListener('click', (e) => {
+      const btn = e.target.closest('.stamp-pill');
+      if (!btn) return;
+      if (btn.dataset.stampPreset) {
+        activeStamp = { kind: 'preset', presetId: btn.dataset.stampPreset };
+      } else if (btn.dataset.stampStatus) {
+        activeStamp = { kind: 'status', status: btn.dataset.stampStatus };
+      }
+      editMode = 'paint';
+      closePopover();
+      updateModeUI();
+    });
+
+    // Roster table interactions (Header clicks + Cell clicks + Drag Paint)
+    const table = document.getElementById('rosterTable');
+
+    table.addEventListener('click', (e) => {
+      // Quick add staff "+" column button
+      if (e.target.closest('#btnQuickAddStaff')) {
+        renderStaffModal();
+        openModal('staffModal');
+        document.getElementById('newStaffName').focus();
+        return;
+      }
+
+      // Employee header -> Weekly Pattern modal
+      const empBtn = e.target.closest('[data-emp-pattern]');
+      if (empBtn) {
+        openPatternModal(empBtn.dataset.empPattern);
+        return;
+      }
+
+      // Shift cell click (in edit mode)
+      const cell = e.target.closest('.shift-cell');
+      if (cell && editMode === 'edit') {
+        const day = parseInt(cell.dataset.day, 10);
+        const empId = cell.dataset.emp;
+        openPopover(day, empId, cell);
+      }
+    });
+
+    // Drag-to-paint in Quick Stamp mode
+    table.addEventListener('mousedown', (e) => {
+      if (editMode !== 'paint' || e.button !== 0) return;
+      const cell = e.target.closest('.shift-cell');
+      if (!cell || !activeStamp) return;
+      e.preventDefault();
+      isPointerPainting = true;
+      paintSnapshotTaken = false;
+      stampCellFromPointer(cell);
+    });
+
+    table.addEventListener('mouseover', (e) => {
+      if (!isPointerPainting || editMode !== 'paint') return;
+      const cell = e.target.closest('.shift-cell');
+      if (!cell) return;
+      stampCellFromPointer(cell);
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (isPointerPainting) {
+        isPointerPainting = false;
+        if (paintSnapshotTaken) {
+          saveState();
+          renderTable();
+        }
+        paintSnapshotTaken = false;
+      }
+    });
+
+    function stampCellFromPointer(cell) {
+      if (!paintSnapshotTaken) {
+        pushHistory();
+        paintSnapshotTaken = true;
+      }
+      const day = parseInt(cell.dataset.day, 10);
+      const empId = cell.dataset.emp;
+      const entry = buildStampEntry(activeStamp);
+      setCellEntry(day, empId, entry);
+      cell.innerHTML = renderEntryHTML(entry);
+    }
+
+    // Popover controls
+    document.getElementById('popCloseBtn').addEventListener('click', closePopover);
+    document.getElementById('popCancelBtn').addEventListener('click', closePopover);
+    document.getElementById('popClearBtn').addEventListener('click', () => applyEntryToPopoverTarget(null));
+
+    document.getElementById('popPresetGrid').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pop-preset]');
+      if (!btn) return;
+      const preset = state.presets.find((p) => p.id === btn.dataset.popPreset);
+      if (!preset) return;
+      const note = document.getElementById('popNote').value.trim();
+      const entry = window.TA191_makeShift(clone(preset.blocks), preset.category || inferCategory(preset.blocks), note);
+      applyEntryToPopoverTarget(entry);
+    });
+
+    document.querySelectorAll('[data-pop-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const st = btn.dataset.popStatus;
+        if (st === 'clear') {
+          applyEntryToPopoverTarget(null);
+        } else {
+          const note = document.getElementById('popNote').value.trim();
+          applyEntryToPopoverTarget(window.TA191_makeStatus(st, note));
+        }
+      });
+    });
+
+    document.getElementById('popSplitToggle').addEventListener('change', (e) => {
+      document.getElementById('popBlock2Row').classList.toggle('hidden', !e.target.checked);
+    });
+
+    document.getElementById('popRangeToggle').addEventListener('change', (e) => {
+      document.getElementById('popRangeInputs').classList.toggle('hidden', !e.target.checked);
+    });
+
+    document.getElementById('popCustomForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const s1 = document.getElementById('popStart1').value;
+      const e1 = document.getElementById('popEnd1').value;
+      if (!s1 || !e1) return;
+
+      const blocks = [[s1, e1]];
+      if (document.getElementById('popSplitToggle').checked) {
+        const s2 = document.getElementById('popStart2').value;
+        const e2 = document.getElementById('popEnd2').value;
+        if (s2 && e2) blocks.push([s2, e2]);
+      }
+
+      const note = document.getElementById('popNote').value.trim();
+      const manualRaw = document.getElementById('popManualHours').value.trim();
+      const entry = window.TA191_makeShift(blocks, inferCategory(blocks), note);
+      if (manualRaw !== '' && !isNaN(parseFloat(manualRaw))) {
+        entry.manualHours = parseFloat(manualRaw);
+      }
+
+      applyEntryToPopoverTarget(entry);
+    });
+
+    // Close popover when clicking outside
+    document.addEventListener('mousedown', (e) => {
+      const pop = document.getElementById('cellPopover');
+      if (pop.classList.contains('hidden')) return;
+      if (pop.contains(e.target) || e.target.closest('.shift-cell')) return;
+      closePopover();
+    });
+
+    // Management modal buttons
+    document.getElementById('btnManageStaff').addEventListener('click', () => {
+      renderStaffModal();
+      openModal('staffModal');
+    });
+
+    document.getElementById('btnManagePresets').addEventListener('click', () => {
+      renderPresetsModal();
+      openModal('presetsModal');
+    });
+
+    document.getElementById('btnSettings').addEventListener('click', openSettingsModal);
+    document.getElementById('btnCloud').addEventListener('click', openCloudModal);
+
+    // --- Cloud / Supabase & Login Events ---
+    document.getElementById('cloudConfigForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!window.TA191_CLOUD) return;
+      const url = document.getElementById('cloudUrlInput').value.trim();
+      const key = document.getElementById('cloudKeyInput').value.trim();
+      const schema = document.getElementById('cloudSchemaInput').value.trim() || 'public';
+      if (!url || !key) return;
+      window.TA191_CLOUD.saveStoredConfig(url, key, schema);
+      await window.TA191_CLOUD.initClient(updateCloudStatusUI);
+      refreshCloudModalSections();
+      showToast(t('toastCloudConnected'));
+    });
+
+    document.getElementById('btnCloudDisconnect').addEventListener('click', () => {
+      if (!window.TA191_CLOUD) return;
+      window.TA191_CLOUD.saveStoredConfig('', '');
+      document.getElementById('cloudUrlInput').value = '';
+      document.getElementById('cloudKeyInput').value = '';
+      refreshCloudModalSections();
+      showToast(t('toastSignedOut'));
+    });
+
+    document.getElementById('cloudLoginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!window.TA191_CLOUD) return;
+      const email = document.getElementById('cloudEmailInput').value.trim();
+      const password = document.getElementById('cloudPasswordInput').value;
+      try {
+        await window.TA191_CLOUD.signIn(email, password);
+        document.getElementById('cloudPasswordInput').value = '';
+        refreshCloudModalSections();
+        await pullFromCloud(false);
+        showToast(t('toastSignedIn'));
+      } catch (err) {
+        showToast(t('toastCloudError', { msg: err.message || 'Login failed' }));
+      }
+    });
+
+    document.getElementById('btnCloudSignOut').addEventListener('click', async () => {
+      if (!window.TA191_CLOUD) return;
+      await window.TA191_CLOUD.signOut();
+      refreshCloudModalSections();
+      showToast(t('toastSignedOut'));
+    });
+
+    document.getElementById('btnCloudPull').addEventListener('click', () => pullFromCloud(false));
+
+    document.getElementById('btnCloudPush').addEventListener('click', async () => {
+      if (!window.TA191_CLOUD) return;
+      try {
+        await window.TA191_CLOUD.pushState(state);
+        showToast(t('toastCloudPushed'));
+      } catch (err) {
+        showToast(t('toastCloudError', { msg: err.message || 'Push failed' }));
+      }
+    });
+
+    // Close modals
+    document.getElementById('modalBackdrop').addEventListener('click', closeModals);
+    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', closeModals);
+    });
+
+    // Tools dropdown
+    const toolsBtn = document.getElementById('btnToolsMenu');
+    const toolsMenu = document.getElementById('toolsDropdown');
+
+    toolsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isHidden = toolsMenu.classList.toggle('hidden');
+      toolsBtn.setAttribute('aria-expanded', String(!isHidden));
+    });
+
+    document.addEventListener('click', () => {
+      toolsMenu.classList.add('hidden');
+      toolsBtn.setAttribute('aria-expanded', 'false');
+    });
+
+    document.getElementById('toolCopyPrevMonth').addEventListener('click', copyFromPreviousMonth);
+    document.getElementById('toolLoadDemo').addEventListener('click', loadDecemberDemo);
+    document.getElementById('toolExportCsv').addEventListener('click', exportCsvMonth);
+    document.getElementById('toolExportJson').addEventListener('click', exportJsonBackup);
+    document.getElementById('toolImportJson').addEventListener('click', () => {
+      document.getElementById('importFileInput').click();
+    });
+    document.getElementById('importFileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) importJsonBackup(file);
+      e.target.value = '';
+    });
+    document.getElementById('toolClearMonth').addEventListener('click', clearCurrentMonth);
+
+    // --- Staff Modal Events ---
+    document.getElementById('addStaffForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nameInput = document.getElementById('newStaffName');
+      const roleInput = document.getElementById('newStaffRole');
+      const targetInput = document.getElementById('newStaffTarget');
+
+      const name = nameInput.value.trim();
+      if (!name) return;
+
+      const palette = ['#1F4E3D', '#B8332A', '#2D4073', '#9A5B13', '#1E5B6B', '#6E3B6E', '#3E6B48'];
+      pushHistory();
+      state.staff.push({
+        id: 'emp_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        name,
+        role: roleInput.value.trim(),
+        targetHours: parseFloat(targetInput.value) || 0,
+        color: palette[state.staff.length % palette.length]
+      });
+      nameInput.value = '';
+      roleInput.value = '';
+      targetInput.value = '';
+      saveState();
+      renderStaffModal();
+      renderTable();
+      showToast(t('toastSaved'));
+    });
+
+    const staffListEl = document.getElementById('staffListContainer');
+    staffListEl.addEventListener('change', (e) => {
+      const row = e.target.closest('.list-row');
+      if (!row) return;
+      const emp = state.staff.find((s) => s.id === row.dataset.staffId);
+      if (!emp) return;
+      pushHistory();
+      emp.color = row.querySelector('.st-color').value;
+      const newName = row.querySelector('.st-name').value.trim();
+      if (newName) emp.name = newName;
+      emp.role = row.querySelector('.st-role').value.trim();
+      emp.targetHours = parseFloat(row.querySelector('.st-target').value) || 0;
+      saveState();
+      renderTable();
+    });
+
+    staffListEl.addEventListener('click', (e) => {
+      const row = e.target.closest('.list-row');
+      if (!row) return;
+      const id = row.dataset.staffId;
+      const idx = state.staff.findIndex((s) => s.id === id);
+      if (idx === -1) return;
+
+      const moveBtn = e.target.closest('[data-staff-move]');
+      if (moveBtn) {
+        const dir = parseInt(moveBtn.dataset.staffMove, 10);
+        const nextIdx = idx + dir;
+        if (nextIdx >= 0 && nextIdx < state.staff.length) {
+          pushHistory();
+          const [moved] = state.staff.splice(idx, 1);
+          state.staff.splice(nextIdx, 0, moved);
+          saveState();
+          renderStaffModal();
+          renderTable();
+        }
+        return;
+      }
+
+      const patBtn = e.target.closest('[data-staff-pattern]');
+      if (patBtn) {
+        openPatternModal(id);
+        return;
+      }
+
+      const delBtn = e.target.closest('[data-staff-del]');
+      if (delBtn) {
+        const emp = state.staff[idx];
+        if (!confirm(t('confirmRemoveStaff', { name: emp.name }))) return;
+        pushHistory();
+        state.staff.splice(idx, 1);
+        saveState();
+        renderStaffModal();
+        renderTable();
+        showToast(t('toastSaved'));
+      }
+    });
+
+    // --- Weekly Pattern Form ---
+    document.getElementById('patternForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!activePatternEmpId) return;
+      const overwrite = document.getElementById('patternOverwrite').checked;
+      const selects = document.querySelectorAll('#patternDaysContainer select');
+      const dowMap = {};
+      selects.forEach((sel) => {
+        if (sel.value) dowMap[sel.dataset.patDow] = sel.value;
+      });
+
+      const daysCount = getDaysInMonth(currentYear, currentMonth);
+      pushHistory();
+      for (let d = 1; d <= daysCount; d++) {
+        const dow = String(new Date(currentYear, currentMonth, d).getDay());
+        const rule = dowMap[dow];
+        if (!rule) continue;
+        if (!overwrite && getCellEntry(d, activePatternEmpId)) continue;
+
+        const [kind, val] = rule.split(':');
+        const entry = buildStampEntry(kind === 'preset' ? { kind: 'preset', presetId: val } : { kind: 'status', status: val });
+        setCellEntry(d, activePatternEmpId, entry);
+      }
+      saveState();
+      closeModals();
+      renderTable();
+      showToast(t('toastPatternApplied'));
+    });
+
+    // --- Presets Modal Events ---
+    document.getElementById('newPresetSplit').addEventListener('change', (e) => {
+      document.getElementById('newPresetBlock2Wrap').classList.toggle('hidden', !e.target.checked);
+      if (e.target.checked) {
+        document.getElementById('newPresetCategory').value = 'split';
+      }
+    });
+
+    document.getElementById('addPresetForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const s1 = document.getElementById('newPresetStart1').value;
+      const e1 = document.getElementById('newPresetEnd1').value;
+      if (!s1 || !e1) return;
+
+      const blocks = [[s1, e1]];
+      if (document.getElementById('newPresetSplit').checked) {
+        const s2 = document.getElementById('newPresetStart2').value;
+        const e2 = document.getElementById('newPresetEnd2').value;
+        if (s2 && e2) blocks.push([s2, e2]);
+      }
+
+      const customLabel = document.getElementById('newPresetLabel').value.trim();
+      const category = document.getElementById('newPresetCategory').value;
+
+      pushHistory();
+      state.presets.push({
+        id: 'p_' + Date.now(),
+        label: customLabel || formatBlocks(blocks),
+        blocks,
+        category
+      });
+      document.getElementById('newPresetLabel').value = '';
+      saveState();
+      renderPresetsModal();
+      renderPaintPalette();
+      showToast(t('toastSaved'));
+    });
+
+    document.getElementById('presetsListContainer').addEventListener('click', (e) => {
+      const row = e.target.closest('.preset-row');
+      if (!row) return;
+      const id = row.dataset.presetId;
+      const idx = state.presets.findIndex((p) => p.id === id);
+      if (idx === -1) return;
+
+      const moveBtn = e.target.closest('[data-preset-move]');
+      if (moveBtn) {
+        const nextIdx = idx + parseInt(moveBtn.dataset.presetMove, 10);
+        if (nextIdx >= 0 && nextIdx < state.presets.length) {
+          pushHistory();
+          const [m] = state.presets.splice(idx, 1);
+          state.presets.splice(nextIdx, 0, m);
+          saveState();
+          renderPresetsModal();
+          renderPaintPalette();
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-preset-del]')) {
+        pushHistory();
+        state.presets.splice(idx, 1);
+        saveState();
+        renderPresetsModal();
+        renderPaintPalette();
+      }
+    });
+
+    document.getElementById('btnResetPresets').addEventListener('click', () => {
+      pushHistory();
+      state.presets = clone(window.TA191_DEFAULTS.presets);
+      saveState();
+      renderPresetsModal();
+      renderPaintPalette();
+      showToast(t('toastSaved'));
+    });
+
+    // --- Settings Modal Events ---
+    document.querySelectorAll('input[name="hoursMode"]').forEach((r) => {
+      r.addEventListener('change', (e) => {
+        document.getElementById('breakSettingsWrap').classList.toggle('hidden', e.target.value !== 'deduct');
+      });
+    });
+
+    document.getElementById('settingsForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      pushHistory();
+      state.settings.shopName = document.getElementById('setShopName').value.trim() || 'Take Away 191';
+      state.settings.shopSubtitle = document.getElementById('setShopSub').value.trim();
+      const modeRadio = document.querySelector('input[name="hoursMode"]:checked');
+      state.settings.hoursMode = modeRadio ? modeRadio.value : 'direct';
+      state.settings.breakThresholdHours = parseFloat(document.getElementById('setBreakThreshold').value) || 6;
+      state.settings.breakDeductionMinutes = parseInt(document.getElementById('setBreakMinutes').value, 10) || 30;
+      state.settings.showCoverage = document.getElementById('setShowCoverage').checked;
+      state.settings.showSummaryRow = document.getElementById('setShowSummaryRow').checked;
+      state.settings.showPrintTotals = document.getElementById('setShowPrintTotals').checked;
+
+      saveState();
+      closeModals();
+      renderAll();
+      showToast(t('toastSaved'));
+    });
+
+    // Global keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      const tag = document.activeElement && document.activeElement.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if (e.key === 'Escape') {
+        closePopover();
+        closeModals();
+        if (editMode === 'paint') {
+          editMode = 'edit';
+          updateModeUI();
+        }
+        return;
+      }
+
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (!inInput && (e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        e.preventDefault();
+        redo();
+      }
+    });
+  }
+
+  // ========================================================================
+  // BOOTSTRAP
+  // ========================================================================
+  function init() {
+    state = loadState();
+    // Default to December 2026 if sample is loaded and today is in 2026-12 (or use current date)
+    const now = new Date();
+    currentYear = now.getFullYear();
+    currentMonth = now.getMonth();
+
+    bindEvents();
+    renderAll();
+    updateHistoryButtons();
+
+    // Initialize optional Supabase cloud sync
+    if (window.TA191_CLOUD) {
+      window.TA191_CLOUD.initClient(updateCloudStatusUI).then((ready) => {
+        if (ready && window.TA191_CLOUD.getUser()) {
+          pullFromCloud(true);
+        }
+      });
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

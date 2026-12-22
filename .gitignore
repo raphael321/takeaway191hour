@@ -1,0 +1,15 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Environment & Local Secrets
+.env
+.env.*
+supabase/.temp/
+
+# Logs & Dependencies (if added later)
+*.log
+node_modules/

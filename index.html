@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Take Away 191 — Staff Schedule</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Subtle Italian-Alpine Top Ribbon -->
+  <div class="tricolor-ribbon no-print" aria-hidden="true">
+    <span class="ribbon-pine"></span>
+    <span class="ribbon-snow"></span>
+    <span class="ribbon-pomodoro"></span>
+  </div>
+
+  <!-- Main Application Shell -->
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header no-print">
+      <div class="brand-block">
+        <div class="brand-logo-wrap">
+          <img src="img/logo-191.webp" alt="Take Away 191 — Pizza al Taglio" class="brand-logo" />
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1 id="shopNameDisplay">Take Away 191</h1>
+            <span class="brand-badge" data-i18n="appSubtitle">Dienstplan</span>
+          </div>
+          <p id="shopSubtitleDisplay" class="brand-sub">Dorfstrasse 191 · 3818 Grindelwald</p>
+        </div>
+      </div>
+
+      <!-- Month Navigator (Center) -->
+      <div class="month-nav" role="group" aria-label="Month navigation">
+        <button id="btnPrevMonth" class="icon-btn" type="button" title="Previous month" aria-label="Previous month">
+          <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+        </button>
+        <div class="month-picker-wrap">
+          <select id="selectMonth" class="month-select" aria-label="Month"></select>
+          <select id="selectYear" class="year-select" aria-label="Year"></select>
+        </div>
+        <button id="btnNextMonth" class="icon-btn" type="button" title="Next month" aria-label="Next month">
+          <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd"/></svg>
+        </button>
+        <button id="btnToday" class="btn btn-ghost btn-sm" type="button" data-i18n="today">Heute</button>
+      </div>
+
+      <!-- Right Controls: Language + Primary Actions -->
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="it">ITA</button>
+          <button type="button" class="lang-btn" data-lang="de">DE</button>
+        </div>
+
+        <div class="header-btn-group">
+          <button id="btnUndo" class="icon-btn" type="button" disabled title="Undo (Ctrl+Z)">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M7 7H3V3M3.5 7A7 7 0 1117 10"/></svg>
+          </button>
+          <button id="btnRedo" class="icon-btn" type="button" disabled title="Redo (Ctrl+Y)">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7h4V3M16.5 7A7 7 0 103 10"/></svg>
+          </button>
+        </div>
+
+        <button id="btnCloud" class="btn btn-soft cloud-btn" type="button">
+          <span id="cloudStatusDot" class="cloud-dot dot-local"></span>
+          <span id="cloudBtnLabel" data-i18n="cloudBtnLocal">Cloud / Login</span>
+        </button>
+
+        <button id="btnPrint" class="btn btn-primary" type="button">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M6 7V3h8v4M6 15H4a2 2 0 01-2-2V9a2 2 0 012-2h12a2 2 0 012 2v4a2 2 0 01-2 2h-2M6 12h8v5H6v-5z"/></svg>
+          <span data-i18n="print">Drucken / PDF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Sub-toolbar: Quick Paint Mode + Management Buttons + Tools Dropdown -->
+    <section class="control-bar no-print">
+      <div class="mode-and-palette">
+        <div class="mode-toggle" role="group" aria-label="Edit mode">
+          <button id="btnModeEdit" type="button" class="mode-btn active">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5z"/></svg>
+            <span data-i18n="modeEdit">Klick zum Bearbeiten</span>
+          </button>
+          <button id="btnModePaint" type="button" class="mode-btn">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M14.5 2.5l3 3-8.5 8.5-4 1 1-4 8.5-8.5zM3 17h14"/></svg>
+            <span data-i18n="modePaint">Schnell-Stempel</span>
+          </button>
+        </div>
+
+        <!-- Paint Palette (always visible for 1-click switch to paint mode) -->
+        <div id="paintPalette" class="paint-palette" aria-label="Quick shift stamp palette"></div>
+      </div>
+
+      <div class="manage-actions">
+        <button id="btnManageStaff" type="button" class="btn btn-soft">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7a3 3 0 11-6 0 3 3 0 016 0zM4 16a5 5 0 0112 0"/></svg>
+          <span data-i18n="manageStaff">Team</span>
+        </button>
+        <button id="btnManagePresets" type="button" class="btn btn-soft">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="7"/><path stroke-linecap="round" stroke-linejoin="round" d="M10 6v4l2.5 2"/></svg>
+          <span data-i18n="managePresets">Schichten</span>
+        </button>
+        <button id="btnSettings" type="button" class="btn btn-soft">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="2.5"/><path stroke-linecap="round" stroke-linejoin="round" d="M10 3v1.5M10 15.5V17M3 10h1.5M15.5 10H17M5.05 5.05l1.06 1.06M13.89 13.89l1.06 1.06M14.95 5.05l-1.06 1.06M6.11 13.89l-1.06 1.06"/></svg>
+          <span data-i18n="settings">Einstellungen</span>
+        </button>
+
+        <div class="dropdown-wrap">
+          <button id="btnToolsMenu" type="button" class="btn btn-soft" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M4 10h12M4 14h12"/></svg>
+            <span data-i18n="tools">Werkzeuge</span>
+          </button>
+          <div id="toolsDropdown" class="dropdown-menu hidden" role="menu">
+            <button type="button" class="dropdown-item" id="toolCopyPrevMonth" data-i18n="copyPrevMonth">Vom Vormonat kopieren</button>
+            <button type="button" class="dropdown-item" id="toolLoadDemo" data-i18n="loadDemoData">Beispiel Dez 2026 laden</button>
+            <div class="dropdown-sep"></div>
+            <button type="button" class="dropdown-item" id="toolExportCsv" data-i18n="exportCsv">Als Tabelle exportieren (.csv)</button>
+            <button type="button" class="dropdown-item" id="toolExportJson" data-i18n="exportJson">Backup speichern (.json)</button>
+            <button type="button" class="dropdown-item" id="toolImportJson" data-i18n="importJson">Backup laden (.json)</button>
+            <div class="dropdown-sep"></div>
+            <button type="button" class="dropdown-item danger" id="toolClearMonth" data-i18n="clearMonth">Monat leeren</button>
+          </div>
+          <input type="file" id="importFileInput" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Compact Info / KPI Strip -->
+    <section class="info-strip no-print">
+      <div id="modeHintText" class="mode-hint"></div>
+      <div class="kpi-pills">
+        <div class="kpi-pill">
+          <span class="kpi-label" data-i18n="kpiStaff">Mitarbeitende</span>
+          <strong id="kpiStaffCount" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-pill">
+          <span class="kpi-label" data-i18n="kpiTotalHours">Gesamtstunden Monat</span>
+          <strong id="kpiTotalHours" class="kpi-value">0h</strong>
+        </div>
+        <div class="kpi-pill">
+          <span class="kpi-label" data-i18n="kpiAvgDaily">Ø Personen / Tag</span>
+          <strong id="kpiAvgDaily" class="kpi-value">0</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Print-Only Official Paper Header -->
+    <div class="print-only print-header">
+      <div class="print-header-left">
+        <img src="img/logo-191.webp" alt="Take Away 191" class="print-logo" />
+        <div>
+          <strong id="printShopName">Take Away 191</strong>
+          <span id="printShopSub">Dorfstrasse 191 · 3818 Grindelwald</span>
+        </div>
+      </div>
+      <div id="printTitleRange" class="print-header-center"></div>
+      <div id="printLegend" class="print-header-right"></div>
+    </div>
+
+    <!-- Main Roster Ledger Table -->
+    <main class="ledger-card">
+      <div class="table-scroll">
+        <table id="rosterTable" class="roster-table">
+          <thead id="rosterHead"></thead>
+          <tbody id="rosterBody"></tbody>
+          <tfoot id="rosterFoot"></tfoot>
+        </table>
+      </div>
+    </main>
+
+    <!-- Print Footer -->
+    <div class="print-only print-footer">
+      <span id="printFooterLeft"></span>
+      <span id="printFooterRight"></span>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       FLOATING CELL EDITOR POPOVER
+       ====================================================================== -->
+  <div id="cellPopover" class="cell-popover hidden no-print" role="dialog" aria-modal="false">
+    <div class="popover-header">
+      <div>
+        <strong id="popEmpName">Employee</strong>
+        <span id="popDateLabel" class="pop-date">Mon, 14 Dec</span>
+      </div>
+      <button id="popCloseBtn" type="button" class="icon-btn-xs" aria-label="Close">✕</button>
+    </div>
+
+    <div class="popover-body">
+      <div class="pop-section">
+        <div class="pop-label" data-i18n="quickShifts">Schnellwahl</div>
+        <div id="popPresetGrid" class="pop-chip-grid"></div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label" data-i18n="statusMarkers">Frei / Abwesenheit</div>
+        <div class="pop-status-row">
+          <button type="button" class="status-chip chip-off" data-pop-status="off">
+            <span class="chip-x">✕</span> <span data-i18n="statusOff">Frei</span>
+          </button>
+          <button type="button" class="status-chip chip-vacation" data-pop-status="vacation" data-i18n="statusVacation">Ferien</button>
+          <button type="button" class="status-chip chip-sick" data-pop-status="sick" data-i18n="statusSick">Krank</button>
+          <button type="button" class="status-chip chip-clear" data-pop-status="clear" data-i18n="statusClear">Leeren</button>
+        </div>
+      </div>
+
+      <div class="pop-divider"></div>
+
+      <form id="popCustomForm" class="pop-custom-form">
+        <div class="pop-custom-head">
+          <span class="pop-label" data-i18n="customTime">Eigene Arbeitszeit</span>
+          <label class="inline-check">
+            <input type="checkbox" id="popSplitToggle" />
+            <span data-i18n="splitShiftToggle">Teildienst (2 Blöcke)</span>
+          </label>
+        </div>
+
+        <div class="time-block-row">
+          <span class="block-tag" data-i18n="block1">Block 1</span>
+          <input type="time" id="popStart1" step="900" value="08:00" />
+          <span class="time-dash">–</span>
+          <input type="time" id="popEnd1" step="900" value="17:00" />
+        </div>
+
+        <div id="popBlock2Row" class="time-block-row hidden">
+          <span class="block-tag" data-i18n="block2">Block 2</span>
+          <input type="time" id="popStart2" step="900" value="17:00" />
+          <span class="time-dash">–</span>
+          <input type="time" id="popEnd2" step="900" value="22:00" />
+        </div>
+
+        <div class="pop-extra-grid">
+          <label class="field-mini">
+            <span data-i18n="manualHoursLabel">Stunden manuell (optional)</span>
+            <input type="number" id="popManualHours" step="0.25" min="0" max="24" placeholder="Auto" />
+          </label>
+          <label class="field-mini">
+            <span data-i18n="noteLabel">Notiz (optional)</span>
+            <input type="text" id="popNote" maxlength="40" />
+          </label>
+        </div>
+
+        <div class="pop-range-box">
+          <label class="inline-check">
+            <input type="checkbox" id="popRangeToggle" />
+            <span data-i18n="applyToRange">Auf Zeitraum anwenden</span>
+          </label>
+          <div id="popRangeInputs" class="range-input-wrap hidden">
+            <span data-i18n="rangeTo">Bis Tag</span>
+            <input type="number" id="popRangeEndDay" min="1" max="31" />
+          </div>
+        </div>
+
+        <div class="pop-footer">
+          <button type="button" id="popClearBtn" class="btn btn-ghost btn-sm" data-i18n="clearCellBtn">Zelle leeren</button>
+          <div class="pop-footer-right">
+            <button type="button" id="popCancelBtn" class="btn btn-soft btn-sm" data-i18n="cancelBtn">Abbrechen</button>
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="applyBtn">Übernehmen</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL BACKDROP + MODALS
+       ====================================================================== -->
+  <div id="modalBackdrop" class="modal-backdrop hidden no-print"></div>
+
+  <!-- Staff Management Modal -->
+  <div id="staffModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <div>
+        <h2 data-i18n="staffModalTitle">Team verwalten</h2>
+        <p data-i18n="staffModalDesc"></p>
+      </div>
+      <button type="button" class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="addStaffForm" class="inline-add-form">
+        <input type="text" id="newStaffName" required maxlength="28" />
+        <input type="text" id="newStaffRole" maxlength="32" />
+        <input type="number" id="newStaffTarget" min="0" max="350" step="1" />
+        <button type="submit" class="btn btn-primary" data-i18n="addStaffBtn">Hinzufügen</button>
+      </form>
+      <div id="staffListContainer" class="modal-list"></div>
+    </div>
+  </div>
+
+  <!-- Weekly Pattern Modal (per employee) -->
+  <div id="patternModal" class="modal modal-sm hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <div>
+        <h2 id="patternModalTitle">Weekly Pattern</h2>
+        <p data-i18n="patternModalDesc"></p>
+      </div>
+      <button type="button" class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <form id="patternForm" class="modal-body">
+      <div id="patternDaysContainer" class="pattern-days"></div>
+      <label class="inline-check pattern-overwrite">
+        <input type="checkbox" id="patternOverwrite" checked />
+        <span data-i18n="overwriteExisting">Bestehende Einträge überschreiben</span>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-soft" data-close-modal data-i18n="cancelBtn">Abbrechen</button>
+        <button type="submit" class="btn btn-primary" data-i18n="applyPatternBtn">Auf Monat anwenden</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Shift Presets Modal -->
+  <div id="presetsModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <div>
+        <h2 data-i18n="presetsModalTitle">Schicht-Vorlagen verwalten</h2>
+        <p data-i18n="presetsModalDesc"></p>
+      </div>
+      <button type="button" class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="addPresetForm" class="preset-add-form">
+        <div class="preset-form-row">
+          <input type="text" id="newPresetLabel" maxlength="20" />
+          <select id="newPresetCategory">
+            <option value="morning" data-i18n="catMorning">Früh (Tannengrün)</option>
+            <option value="midday" data-i18n="catMidday">Mitte (Alpen-Petrol)</option>
+            <option value="evening" data-i18n="catEvening">Spät (Terrakotta)</option>
+            <option value="split" data-i18n="catSplit">Teildienst (Schieferblau)</option>
+          </select>
+          <label class="inline-check">
+            <input type="checkbox" id="newPresetSplit" />
+            <span data-i18n="splitShiftToggle">Teildienst</span>
+          </label>
+        </div>
+        <div class="preset-form-row">
+          <input type="time" id="newPresetStart1" value="08:00" step="900" required />
+          <span>–</span>
+          <input type="time" id="newPresetEnd1" value="17:00" step="900" required />
+          <span id="newPresetBlock2Wrap" class="preset-block2 hidden">
+            <span>/</span>
+            <input type="time" id="newPresetStart2" value="17:00" step="900" />
+            <span>–</span>
+            <input type="time" id="newPresetEnd2" value="22:00" step="900" />
+          </span>
+          <button type="submit" class="btn btn-primary btn-sm" data-i18n="addPresetBtn">Vorlage hinzufügen</button>
+        </div>
+      </form>
+
+      <div id="presetsListContainer" class="modal-list"></div>
+
+      <div class="modal-footer">
+        <button type="button" id="btnResetPresets" class="btn btn-ghost btn-sm" data-i18n="resetPresetsBtn">Standard wiederherstellen</button>
+        <button type="button" class="btn btn-soft" data-close-modal data-i18n="cancelBtn">Schliessen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal modal-sm hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <div>
+        <h2 data-i18n="settingsModalTitle">Dienstplan-Einstellungen</h2>
+      </div>
+      <button type="button" class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <form id="settingsForm" class="modal-body settings-form">
+      <label class="field-group">
+        <span data-i18n="shopNameLabel">Betriebsname</span>
+        <input type="text" id="setShopName" required maxlength="45" />
+      </label>
+      <label class="field-group">
+        <span data-i18n="shopSubLabel">Adresse / Untertitel</span>
+        <input type="text" id="setShopSub" maxlength="70" />
+      </label>
+
+      <div class="settings-section-title" data-i18n="hoursCalcSection">Stundenberechnung</div>
+      <label class="radio-card">
+        <input type="radio" name="hoursMode" value="direct" />
+        <span data-i18n="directHoursMode">Direkte Berechnung</span>
+      </label>
+      <label class="radio-card">
+        <input type="radio" name="hoursMode" value="deduct" />
+        <span data-i18n="deductBreakMode">Pause automatisch abziehen</span>
+      </label>
+
+      <div id="breakSettingsWrap" class="break-settings-grid hidden">
+        <label class="field-mini">
+          <span data-i18n="breakThresholdLabel">Länger als (Std.)</span>
+          <input type="number" id="setBreakThreshold" min="1" max="16" step="0.5" />
+        </label>
+        <label class="field-mini">
+          <span data-i18n="breakMinutesLabel">Abzug (Minuten)</span>
+          <input type="number" id="setBreakMinutes" min="5" max="120" step="5" />
+        </label>
+      </div>
+
+      <div class="settings-checks">
+        <label class="inline-check">
+          <input type="checkbox" id="setShowCoverage" />
+          <span data-i18n="showCoverageLabel">Tägliche Besetzung anzeigen</span>
+        </label>
+        <label class="inline-check">
+          <input type="checkbox" id="setShowSummaryRow" />
+          <span data-i18n="showSummaryRowLabel">Summenzeile pro Person anzeigen</span>
+        </label>
+        <label class="inline-check">
+          <input type="checkbox" id="setShowPrintTotals" />
+          <span data-i18n="showPrintTotalsLabel">Stundensumme beim Drucken einschliessen</span>
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-soft" data-close-modal data-i18n="cancelBtn">Abbrechen</button>
+        <button type="submit" class="btn btn-primary" data-i18n="saveSettingsBtn">Speichern</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Cloud / Supabase & Login Modal -->
+  <div id="cloudModal" class="modal modal-sm hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <div>
+        <h2 data-i18n="cloudModalTitle">Supabase Cloud & Login</h2>
+        <p data-i18n="cloudModalDesc"></p>
+      </div>
+      <button type="button" class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <div class="modal-body cloud-modal-body">
+      <!-- Section 1: Supabase Connection -->
+      <form id="cloudConfigForm" class="cloud-section">
+        <div class="settings-section-title" data-i18n="cloudConfigSection">1. Supabase Connection</div>
+        <label class="field-group">
+          <span data-i18n="cloudUrlLabel">Project URL</span>
+          <input type="url" id="cloudUrlInput" placeholder="https://xxxx.supabase.co" required />
+        </label>
+        <label class="field-group">
+          <span data-i18n="cloudKeyLabel">Publishable / Anon Key</span>
+          <input type="text" id="cloudKeyInput" placeholder="sb_publishable_... / eyJ..." required />
+        </label>
+        <label class="field-group">
+          <span data-i18n="cloudSchemaLabel">Database Schema</span>
+          <input type="text" id="cloudSchemaInput" placeholder="public" value="public" required />
+        </label>
+        <div class="cloud-btn-row">
+          <button type="submit" class="btn btn-primary btn-sm" data-i18n="cloudSaveConfigBtn">Save Connection</button>
+          <button type="button" id="btnCloudDisconnect" class="btn btn-ghost btn-sm" data-i18n="cloudDisconnectBtn">Disconnect</button>
+        </div>
+      </form>
+
+      <!-- Section 2: Team Login -->
+      <div id="cloudAuthWrap" class="cloud-section hidden">
+        <div class="settings-section-title" data-i18n="cloudAuthSection">2. Team Login</div>
+
+        <form id="cloudLoginForm" class="cloud-login-form">
+          <label class="field-group">
+            <span data-i18n="cloudEmailLabel">Email</span>
+            <input type="email" id="cloudEmailInput" placeholder="manager@takeaway191.ch" required />
+          </label>
+          <label class="field-group">
+            <span data-i18n="cloudPasswordLabel">Password</span>
+            <input type="password" id="cloudPasswordInput" placeholder="••••••••" required />
+          </label>
+          <button type="submit" class="btn btn-primary btn-sm" data-i18n="cloudSignInBtn">Sign In</button>
+        </form>
+
+        <div id="cloudUserBox" class="cloud-user-box hidden">
+          <div>
+            <span class="cloud-user-label" data-i18n="cloudSignedInAs">Signed in as</span>
+            <strong id="cloudUserEmail"></strong>
+          </div>
+          <button type="button" id="btnCloudSignOut" class="btn btn-soft btn-sm" data-i18n="cloudSignOutBtn">Sign Out</button>
+        </div>
+      </div>
+
+      <!-- Section 3: Sync Actions -->
+      <div id="cloudSyncWrap" class="cloud-section hidden">
+        <div class="settings-section-title" data-i18n="cloudSyncSection">3. Database Sync</div>
+        <p class="cloud-note" data-i18n="cloudAutoSyncNote"></p>
+        <div class="cloud-btn-row">
+          <button type="button" id="btnCloudPull" class="btn btn-soft btn-sm" data-i18n="cloudPullBtn">Load from Cloud</button>
+          <button type="button" id="btnCloudPush" class="btn btn-primary btn-sm" data-i18n="cloudPushBtn">Save to Cloud Now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden no-print" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
+  <script src="i18n.js"></script>
+  <script src="data.js"></script>
+  <script src="supabase-sync.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
