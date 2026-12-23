@@ -11,6 +11,17 @@
   let currentConfig = null;
   let currentUser = null;
   let syncTimer = null;
+  let authSubscription = null;
+
+  const core = window.TA191_SYNC_CORE;
+  const CACHE_KEY = 'ta191_cloud_cache_v2';
+  const PAGE = 500;
+  const RETRY_MS = 20000;
+  let baseline = null; // last version of every row known to be on the server
+  let hooks = null;
+  let queue = Promise.resolve();
+  let epoch = 0;
+  let lastFullSync = 0;
   let statusCallback = null;
 
   function loadStoredConfig() {
@@ -94,10 +105,12 @@
       const { data } = await client.auth.getSession();
       currentUser = (data && data.session && data.session.user) || null;
 
-      client.auth.onAuthStateChange((_event, session) => {
+      if (authSubscription) authSubscription.unsubscribe();
+      const sub = client.auth.onAuthStateChange((_event, session) => {
         currentUser = (session && session.user) || null;
         emitStatus(currentUser ? 'connected' : 'configured', currentUser ? currentUser.email : '');
       });
+      authSubscription = sub && sub.data && sub.data.subscription;
 
       emitStatus(currentUser ? 'connected' : 'configured', currentUser ? currentUser.email : '');
       return true;
@@ -141,242 +154,228 @@
       await client.auth.signOut();
       currentUser = null;
       emitStatus('configured');
-      const err = new Error(authCheck.reason === 'schema_not_exposed' ? 'SCHEMA_NOT_EXPOSED' : 'UNAUTHORIZED');
+      const err = new Error(
+        (authCheck.error && authCheck.error.message) || String(authCheck.reason).toUpperCase()
+      );
       err.code = authCheck.reason;
       err.details = authCheck.error;
       throw err;
     }
 
     emitStatus('connected', currentUser ? currentUser.email : '');
-    return currentUser;
+    return authCheck.profile;
   }
 
   async function signOut() {
     if (!client) return;
-    await client.auth.signOut();
+    const { error } = (await client.auth.signOut()) || {};
+    if (error) {
+      // Server unreachable: still remove the session from this device.
+      try {
+        const ref = new URL(currentConfig.url).hostname.split('.')[0];
+        localStorage.removeItem(`sb-${ref}-auth-token`);
+      } catch (_) {}
+      window.location.reload();
+    }
     currentUser = null;
     emitStatus('configured');
   }
 
-  /**
-   * Pull full state from Supabase tables
-   */
-  async function pullState() {
-    if (!client) throw new Error('Supabase not configured');
-    emitStatus('syncing');
+  // ------------------------------------------------------------------------
+  // SYNC ENGINE — writes only what changed, never wipes a table
+  // ------------------------------------------------------------------------
+  function cacheId() {
+    return currentUser && currentConfig
+      ? `${currentConfig.url}|${currentConfig.schema}|${currentUser.id}`
+      : null;
+  }
 
-    const [settingsRes, staffRes, presetsRes, entriesRes] = await Promise.all([
-      client.from('roster_settings').select('*').eq('id', 'default').maybeSingle(),
-      client.from('staff_members').select('*').order('sort_order', { ascending: true }),
-      client.from('shift_presets').select('*').order('sort_order', { ascending: true }),
-      client.from('schedule_entries').select('*')
-    ]);
-
-    const firstErr = settingsRes.error || staffRes.error || presetsRes.error || entriesRes.error;
-    if (firstErr) {
-      emitStatus('error', firstErr.message);
-      throw firstErr;
-    }
-
-    // If database is completely empty, return null so caller can push initial data
-    if (!settingsRes.data && (!staffRes.data || staffRes.data.length === 0)) {
-      emitStatus('synced');
+  /** Last copy saved on this device for this user and database (or null). */
+  function readCache() {
+    try {
+      const c = JSON.parse(localStorage.getItem(CACHE_KEY));
+      return c && c.id && c.id === cacheId() && c.state && c.baseline ? c : null;
+    } catch (_) {
       return null;
     }
+  }
 
-    const sRow = settingsRes.data;
-    const settings = Object.assign({}, window.TA191_DEFAULTS.settings, sRow ? {
-      shopName: sRow.shop_name,
-      shopSubtitle: sRow.shop_subtitle,
-      lang: sRow.lang,
-      hoursMode: sRow.hours_mode,
-      breakThresholdHours: Number(sRow.break_threshold_hours),
-      breakDeductionMinutes: Number(sRow.break_deduction_minutes),
-      showCoverage: !!sRow.show_coverage,
-      showSummaryRow: !!sRow.show_summary_row,
-      showPrintTotals: !!sRow.show_print_totals
-    } : {});
+  function persist(state) {
+    if (!baseline || !cacheId()) return;
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ id: cacheId(), state, baseline }));
+    } catch (err) {
+      console.warn('Could not cache schedule:', err);
+    }
+  }
 
-    const staff = (staffRes.data || []).map((r) => ({
-      id: r.id,
-      name: r.name,
-      role: r.role || '',
-      targetHours: Number(r.target_hours) || 0,
-      color: r.color || '#1F4E3D'
-    }));
+  function clearCache() {
+    try { localStorage.removeItem(CACHE_KEY); } catch (_) {}
+  }
 
-    const presets = (presetsRes.data && presetsRes.data.length)
-      ? presetsRes.data.map((r) => ({
-          id: r.id,
-          label: r.label,
-          blocks: Array.isArray(r.blocks) ? r.blocks : [],
-          category: r.category || 'morning'
-        }))
-      : JSON.parse(JSON.stringify(window.TA191_DEFAULTS.presets));
+  /** Forget the in-memory session; anything still in flight is ignored. */
+  function resetSession() {
+    epoch += 1;
+    clearTimeout(syncTimer);
+    baseline = null;
+    hooks = null;
+    lastFullSync = 0;
+  }
 
-    const schedules = {};
-    (entriesRes.data || []).forEach((r) => {
-      if (!schedules[r.month_key]) schedules[r.month_key] = {};
-      const dKey = String(r.day);
-      if (!schedules[r.month_key][dKey]) schedules[r.month_key][dKey] = {};
-      schedules[r.month_key][dKey][r.staff_id] = {
-        type: r.entry_type,
-        blocks: Array.isArray(r.blocks) ? r.blocks : [],
-        category: r.category || null,
-        note: r.note || '',
-        manualHours: r.manual_hours !== null && r.manual_hours !== undefined ? Number(r.manual_hours) : null
-      };
+  function hasPending(state) {
+    return !!baseline && !core.isEmptyDiff(core.diff(baseline, core.stateToRows(state)));
+  }
+
+  async function run(query) {
+    const { data, error } = await query;
+    if (error) throw error;
+    return data;
+  }
+
+  /** Reads every page: the API caps how many rows one request returns. */
+  async function fetchAll(table, idCol, filter) {
+    const out = [];
+    for (;;) {
+      let q = client.from(table).select('*');
+      if (filter) q = filter(q);
+      const page = await run(q.order(idCol, { ascending: true }).range(out.length, out.length + PAGE - 1));
+      if (!page || !page.length) return out;
+      out.push(...page);
+    }
+  }
+
+  async function fetchRows(months) {
+    const [settings, staff, presets, entries] = await Promise.all([
+      fetchAll('roster_settings', 'id', (q) => q.eq('id', 'default')),
+      fetchAll('staff_members', 'id'),
+      fetchAll('shift_presets', 'id'),
+      months && !months.length
+        ? []
+        : fetchAll('schedule_entries', 'id', months ? (q) => q.in('month_key', months) : null)
+    ]);
+    const rows = core.emptyRows();
+    const ids = {};
+    const add = (table, list) => list.forEach((r) => {
+      rows[table][core.rowKey(table, r)] = core.norm[table](r);
     });
+    add('settings', settings);
+    add('staff', staff);
+    add('presets', presets);
+    add('entries', entries);
+    entries.forEach((r) => { ids[core.rowKey('entries', r)] = r.id; });
+    return { rows, ids };
+  }
 
-    emitStatus('synced');
-    return { settings, staff, presets, schedules };
+  async function writeDiff(d, entryIds) {
+    const updated_at = new Date().toISOString();
+    const stamp = (list) => list.map((r) => Object.assign({}, r, { updated_at }));
+    const upsert = async (table, list, onConflict) => {
+      for (let i = 0; i < list.length; i += 250) {
+        await run(client.from(table).upsert(stamp(list.slice(i, i + 250)), { onConflict }));
+      }
+    };
+    const remove = async (table, ids) => {
+      for (let i = 0; i < ids.length; i += 100) {
+        await run(client.from(table).delete().in('id', ids.slice(i, i + 100)));
+      }
+    };
+    await upsert('roster_settings', d.settings.upsert, 'id');
+    await upsert('staff_members', d.staff.upsert, 'id');
+    await upsert('shift_presets', d.presets.upsert, 'id');
+    await upsert('schedule_entries', d.entries.upsert, 'month_key,day,staff_id');
+    await remove('schedule_entries', d.entries.remove.map((k) => entryIds[k]).filter((id) => id !== undefined));
+    await remove('shift_presets', d.presets.remove);
+    await remove('staff_members', d.staff.remove);
+  }
+
+  async function syncOnce(full) {
+    const myEpoch = epoch;
+    const h = hooks;
+    if (!client || !currentUser || !h) return;
+    emitStatus('syncing');
+    try {
+      const base = baseline || core.emptyRows();
+      const start = h.getState();
+      const local = start ? core.stateToRows(start) : base;
+      const months = full || !baseline ? null : core.touchedMonths(base, local);
+      const { rows: remote, ids } = await fetchRows(months);
+      if (epoch !== myEpoch) return;
+
+      const scope = (r) => (months ? core.filterEntries(r, months, true) : r);
+      const merged = h.canWrite() ? core.merge(scope(base), scope(local), remote) : { rows: remote, conflicts: [] };
+      if (h.canWrite()) {
+        const d = core.diff(remote, merged.rows);
+        if (!core.isEmptyDiff(d)) await writeDiff(d, ids);
+        if (epoch !== myEpoch) return;
+      }
+
+      const rows = merged.rows;
+      if (months) {
+        Object.assign(rows.entries, core.filterEntries(base, months, false).entries);
+        Object.keys(rows.entries).forEach((k) => {
+          if (!rows.staff[rows.entries[k].staff_id]) delete rows.entries[k];
+        });
+      }
+      baseline = rows;
+      if (!months) lastFullSync = Date.now();
+
+      // Keep anything edited while the request was running.
+      const now = h.getState();
+      const nowRows = now ? core.stateToRows(now) : local;
+      const again = core.merge(local, nowRows, rows);
+      const next = core.rowsToState(again.rows, window.TA191_DEFAULTS);
+      persist(next);
+      h.apply(next, {
+        changed: !now || !core.isEmptyDiff(core.diff(nowRows, again.rows)),
+        conflicts: merged.conflicts.concat(again.conflicts)
+      });
+      emitStatus('synced');
+      if (h.canWrite() && now && !core.isEmptyDiff(core.diff(local, nowRows))) scheduleSync();
+    } catch (err) {
+      if (epoch === myEpoch) {
+        emitStatus('error', err.message || 'Sync error');
+        // Nothing is lost: the edit stays on this device and is sent again.
+        if (baseline) scheduleSync(RETRY_MS);
+      }
+      throw err;
+    }
+  }
+
+  /** One sync at a time, in order. */
+  function sync(full) {
+    const next = queue.catch(() => {}).then(() => syncOnce(full));
+    queue = next;
+    return next;
+  }
+
+  function scheduleSync(delay) {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      sync(false).catch((err) => console.warn('Auto-sync to Supabase failed:', err));
+    }, delay || 900);
   }
 
   /**
-   * Push full state to Supabase tables
+   * Start working with the cloud copy. `h` = { getState, apply, canWrite }.
+   * Rejects if the schedule could not be loaded; nothing is written then.
    */
-  async function pushState(appState) {
-    if (!client) return false;
-    emitStatus('syncing');
-
-    const now = new Date().toISOString();
-    const s = appState.settings;
-
-    // 1. Upsert settings
-    const { error: setErr } = await client.from('roster_settings').upsert({
-      id: 'default',
-      shop_name: s.shopName,
-      shop_subtitle: s.shopSubtitle,
-      lang: s.lang,
-      hours_mode: s.hoursMode,
-      break_threshold_hours: s.breakThresholdHours,
-      break_deduction_minutes: s.breakDeductionMinutes,
-      show_coverage: s.showCoverage,
-      show_summary_row: s.showSummaryRow,
-      show_print_totals: s.showPrintTotals,
-      updated_at: now
-    });
-    if (setErr) {
-      emitStatus('error', setErr.message);
-      throw setErr;
-    }
-
-    // 2. Sync staff_members (upsert current + remove deleted)
-    const staffRows = appState.staff.map((emp, idx) => ({
-      id: emp.id,
-      name: emp.name,
-      role: emp.role || '',
-      target_hours: Number(emp.targetHours) || 0,
-      color: emp.color || '#1F4E3D',
-      sort_order: idx,
-      updated_at: now
-    }));
-
-    if (staffRows.length) {
-      const { error: stErr } = await client.from('staff_members').upsert(staffRows);
-      if (stErr) {
-        emitStatus('error', stErr.message);
-        throw stErr;
-      }
-    }
-    const existingStaffRes = await client.from('staff_members').select('id');
-    if (!existingStaffRes.error && existingStaffRes.data) {
-      const keepIds = new Set(appState.staff.map((e) => e.id));
-      const toDelete = existingStaffRes.data.map((r) => r.id).filter((id) => !keepIds.has(id));
-      if (toDelete.length) {
-        await client.from('staff_members').delete().in('id', toDelete);
-      }
-    }
-
-    // 3. Sync shift_presets
-    const presetRows = appState.presets.map((p, idx) => ({
-      id: p.id,
-      label: p.label || '',
-      blocks: p.blocks || [],
-      category: p.category || 'morning',
-      sort_order: idx,
-      updated_at: now
-    }));
-    if (presetRows.length) {
-      const { error: prErr } = await client.from('shift_presets').upsert(presetRows);
-      if (prErr) {
-        emitStatus('error', prErr.message);
-        throw prErr;
-      }
-    }
-    const existingPreRes = await client.from('shift_presets').select('id');
-    if (!existingPreRes.error && existingPreRes.data) {
-      const keepPre = new Set(appState.presets.map((p) => p.id));
-      const delPre = existingPreRes.data.map((r) => r.id).filter((id) => !keepPre.has(id));
-      if (delPre.length) {
-        await client.from('shift_presets').delete().in('id', delPre);
-      }
-    }
-
-    // 4. Sync schedule_entries per month
-    const validStaffIds = new Set(appState.staff.map((e) => e.id));
-    const entryRows = [];
-    const activeMonths = Object.keys(appState.schedules || {});
-
-    activeMonths.forEach((monthKey) => {
-      const monthObj = appState.schedules[monthKey] || {};
-      Object.keys(monthObj).forEach((dayStr) => {
-        const dayNum = parseInt(dayStr, 10);
-        const dayMap = monthObj[dayStr] || {};
-        Object.keys(dayMap).forEach((empId) => {
-          if (!validStaffIds.has(empId)) return;
-          const entry = dayMap[empId];
-          if (!entry) return;
-          entryRows.push({
-            month_key: monthKey,
-            day: dayNum,
-            staff_id: empId,
-            entry_type: entry.type,
-            blocks: entry.blocks || [],
-            category: entry.category || null,
-            note: entry.note || '',
-            manual_hours: entry.manualHours !== null && entry.manualHours !== undefined ? entry.manualHours : null,
-            updated_at: now
-          });
-        });
-      });
-    });
-
-    // Clear and re-insert schedule entries cleanly (handles cell deletions cleanly)
-    const { error: delEntErr } = await client.from('schedule_entries').delete().neq('id', -1);
-    if (delEntErr) {
-      emitStatus('error', delEntErr.message);
-      throw delEntErr;
-    }
-
-    if (entryRows.length) {
-      // Chunk inserts by 250 rows to stay well within limits
-      for (let i = 0; i < entryRows.length; i += 250) {
-        const chunk = entryRows.slice(i, i + 250);
-        const { error: insErr } = await client.from('schedule_entries').insert(chunk);
-        if (insErr) {
-          emitStatus('error', insErr.message);
-          throw insErr;
-        }
-      }
-    }
-
-    emitStatus('synced');
-    return true;
+  function start(h) {
+    resetSession();
+    hooks = h;
+    const cached = readCache();
+    baseline = cached ? cached.baseline : null;
+    return sync(true);
   }
 
-  function scheduleAutoPush(getStateFn) {
-    if (!client) return;
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => {
-      pushState(getStateFn()).catch((err) => {
-        console.warn('Auto-sync to Supabase failed:', err);
-      });
-    }, 900);
+  function refreshIfStale(maxAgeMs) {
+    if (hooks && baseline && Date.now() - lastFullSync > maxAgeMs) {
+      sync(true).catch((err) => console.warn('Refresh failed:', err));
+    }
   }
 
   window.TA191_CLOUD = {
     initClient,
+    hasConfig: () => !!loadStoredConfig(),
     getConfig: () => currentConfig,
     getUser: () => currentUser,
     isConfigured: () => !!client,
@@ -384,8 +383,14 @@
     saveStoredConfig,
     signIn,
     signOut,
-    pullState,
-    pushState,
-    scheduleAutoPush
+    start,
+    sync,
+    scheduleSync,
+    refreshIfStale,
+    hasPending,
+    readCache,
+    persist,
+    clearCache,
+    resetSession
   };
 })();

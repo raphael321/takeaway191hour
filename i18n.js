@@ -121,10 +121,8 @@ window.TA191_I18N = {
     importJson: 'Restore Backup (.json)',
     exportCsv: 'Export Spreadsheet (.csv)',
     clearMonth: 'Clear This Month',
-    loadDemoData: 'Load Dec 2026 Sample',
     confirmClearMonth: 'Clear all shifts for {month} {year}? You can undo this with Undo.',
-    confirmCopyPrevMonth: 'Copy shifts from {prevMonth} {prevYear} into {month} {year} (matching day numbers)? Existing cells in this month will be overwritten.',
-    confirmLoadDemo: 'Load the Take Away 191 December 2026 sample schedule? Current December 2026 entries will be replaced.',
+    confirmCopyPrevMonth: "Copy shifts from {prevMonth} {prevYear} into {month} {year}? Weekdays stay aligned (each day takes the shift from 4 weeks earlier); vacation and sick days are not copied. Existing cells in this month will be overwritten.",
     noPrevMonthData: 'No schedule entries found in {prevMonth} {prevYear}.',
     toastSaved: 'Changes saved',
     toastExported: 'Backup downloaded',
@@ -134,7 +132,6 @@ window.TA191_I18N = {
     toastCopied: 'Schedule copied',
     toastCleared: 'Month cleared',
     toastPatternApplied: 'Weekly pattern applied',
-    toastDemoLoaded: 'December 2026 sample loaded',
     toastUndo: 'Undone',
     toastRedo: 'Redone',
     // Print
@@ -180,7 +177,14 @@ window.TA191_I18N = {
     loginUnauthorized: 'This account is not authorized for Take Away 191.',
     loginSchemaNotExposed: 'Enable schema "tahour" in Supabase → Project Settings → Data API → Exposed schemas.',
     loginFooterNote: 'Protected by Supabase Auth & Row Level Security',
-    signOutQuick: 'Sign Out'
+    signOutQuick: 'Sign Out',
+    bannerViewOnly: "View only: this account cannot change the schedule.",
+    bannerOffline: "No connection to the server. Showing the last copy saved on this device; editing is locked.",
+    retryBtn: "Try again",
+    toastConflict: "Someone else changed the same thing first, so their version was kept. Please check: {cells}",
+    confirmSignOutPending: "Some changes could not be saved to the cloud. Sign out anyway and lose them?",
+    loginLoadFailed: "The schedule could not be loaded. Check your internet connection and try again.",
+    loginSessionExpired: "Your session has ended. Please sign in again."
   },
 
   it: {
@@ -293,10 +297,8 @@ window.TA191_I18N = {
     importJson: 'Ripristina Backup (.json)',
     exportCsv: 'Esporta Excel (.csv)',
     clearMonth: 'Svuota Questo Mese',
-    loadDemoData: 'Carica Esempio Dic 2026',
     confirmClearMonth: 'Cancellare tutti i turni di {month} {year}? Puoi sempre usare Annulla.',
-    confirmCopyPrevMonth: 'Copiare i turni da {prevMonth} {prevYear} in {month} {year}? Le celle attuali verranno sovrascritte.',
-    confirmLoadDemo: 'Caricare il piano di esempio Dicembre 2026 di Take Away 191? Le voci attuali di Dicembre 2026 saranno sostituite.',
+    confirmCopyPrevMonth: "Copiare i turni da {prevMonth} {prevYear} in {month} {year}? I giorni della settimana restano allineati (ogni giorno riprende il turno di 4 settimane prima); ferie e malattia non vengono copiate. Le celle attuali verranno sovrascritte.",
     noPrevMonthData: 'Nessun turno trovato in {prevMonth} {prevYear}.',
     toastSaved: 'Modifiche salvate',
     toastExported: 'Backup scaricato',
@@ -306,7 +308,6 @@ window.TA191_I18N = {
     toastCopied: 'Piano copiato',
     toastCleared: 'Mese svuotato',
     toastPatternApplied: 'Settimana tipo applicata',
-    toastDemoLoaded: 'Esempio Dicembre 2026 caricato',
     toastUndo: 'Annullato',
     toastRedo: 'Ripristinato',
     printHeaderPrefix: 'Piano',
@@ -351,7 +352,14 @@ window.TA191_I18N = {
     loginUnauthorized: 'Questo account non è autorizzato per Take Away 191.',
     loginSchemaNotExposed: 'Abilita lo schema "tahour" in Supabase → Project Settings → Data API → Exposed schemas.',
     loginFooterNote: 'Protetto da Supabase Auth & Row Level Security',
-    signOutQuick: 'Esci'
+    signOutQuick: 'Esci',
+    bannerViewOnly: "Sola lettura: questo account non può modificare il piano.",
+    bannerOffline: "Nessuna connessione al server. Viene mostrata l’ultima copia salvata su questo dispositivo; le modifiche sono bloccate.",
+    retryBtn: "Riprova",
+    toastConflict: "Qualcun altro ha modificato prima lo stesso dato: è stata mantenuta la sua versione. Da controllare: {cells}",
+    confirmSignOutPending: "Alcune modifiche non sono state salvate nel cloud. Uscire comunque e perderle?",
+    loginLoadFailed: "Impossibile caricare il piano. Controlla la connessione internet e riprova.",
+    loginSessionExpired: "La sessione è terminata. Accedi di nuovo."
   },
 
   de: {
@@ -464,10 +472,8 @@ window.TA191_I18N = {
     importJson: 'Backup laden (.json)',
     exportCsv: 'Als Tabelle exportieren (.csv)',
     clearMonth: 'Monat leeren',
-    loadDemoData: 'Beispiel Dez 2026 laden',
     confirmClearMonth: 'Alle Schichten für {month} {year} löschen? Rückgängig ist möglich.',
-    confirmCopyPrevMonth: 'Schichten von {prevMonth} {prevYear} nach {month} {year} kopieren? Bestehende Zellen werden überschrieben.',
-    confirmLoadDemo: 'Beispiel-Dienstplan Dezember 2026 von Take Away 191 laden? Aktuelle Einträge für Dez 2026 werden ersetzt.',
+    confirmCopyPrevMonth: "Schichten von {prevMonth} {prevYear} nach {month} {year} kopieren? Die Wochentage bleiben gleich (jeder Tag übernimmt die Schicht von 4 Wochen vorher); Ferien und Krankheit werden nicht kopiert. Bestehende Zellen werden überschrieben.",
     noPrevMonthData: 'Keine Einträge im {prevMonth} {prevYear} gefunden.',
     toastSaved: 'Änderungen gespeichert',
     toastExported: 'Backup heruntergeladen',
@@ -477,7 +483,6 @@ window.TA191_I18N = {
     toastCopied: 'Plan kopiert',
     toastCleared: 'Monat geleert',
     toastPatternApplied: 'Wochenmuster angewendet',
-    toastDemoLoaded: 'Beispiel Dezember 2026 geladen',
     toastUndo: 'Rückgängig gemacht',
     toastRedo: 'Wiederhergestellt',
     printHeaderPrefix: 'Dienstplan',
@@ -522,6 +527,13 @@ window.TA191_I18N = {
     loginUnauthorized: 'Dieses Konto ist nicht für Take Away 191 freigeschaltet.',
     loginSchemaNotExposed: 'Bitte Schema "tahour" in Supabase → Project Settings → Data API → Exposed schemas aktivieren.',
     loginFooterNote: 'Geschützt durch Supabase Auth & Row Level Security',
-    signOutQuick: 'Abmelden'
+    signOutQuick: 'Abmelden',
+    bannerViewOnly: "Nur Ansicht: Dieses Konto kann den Dienstplan nicht ändern.",
+    bannerOffline: "Keine Verbindung zum Server. Es wird die letzte auf diesem Gerät gespeicherte Version angezeigt; Bearbeiten ist gesperrt.",
+    retryBtn: "Erneut versuchen",
+    toastConflict: "Jemand anderes hat dasselbe zuerst geändert, diese Version wurde behalten. Bitte prüfen: {cells}",
+    confirmSignOutPending: "Einige Änderungen konnten nicht in der Cloud gespeichert werden. Trotzdem abmelden und sie verlieren?",
+    loginLoadFailed: "Der Dienstplan konnte nicht geladen werden. Bitte Internetverbindung prüfen und erneut versuchen.",
+    loginSessionExpired: "Die Sitzung ist beendet. Bitte erneut anmelden."
   }
 };

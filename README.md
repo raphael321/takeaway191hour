@@ -10,7 +10,7 @@ Sistema web de escalas mensais do **Take Away 191** (Dorfstrasse 191, Grindelwal
 - **Tabelas criadas:**
   - `tahour.authorized_users` — controla quem pode acessar as escalas do Take Away 191 (isolado de outros projetos que compartilham o mesmo Supabase)
   - `tahour.roster_settings` — nome, idioma, cálculo de horas e opções de visualização
-  - `tahour.staff_members` — funcionários cadastrados (Alessandro, Vincenzo, Patryk, Anna, Raphael, Vito, Estephania)
+  - `tahour.staff_members` — funcionários cadastrados
   - `tahour.shift_presets` — turnos rápidos (8-14, 8-17, 8-13, 11-20, 13-22, 17-22, 8-13 / 17-22)
   - `tahour.schedule_entries` — registros diários de turnos, folgas (`off`), férias (`vacation`) e atestados (`sick`)
 
@@ -24,6 +24,23 @@ No painel do Supabase → **Project Settings** → **Data API** → **Exposed sc
    insert into tahour.authorized_users (user_id, email, role)
    select id, email, 'manager' from auth.users where email = 'novo@email.com';
    ```
+
+---
+
+### Papéis de acesso
+- `owner` e `manager`: veem e editam.
+- `staff`: só veem. Para criar, troque `'manager'` por `'staff'` no comando acima.
+
+No banco deste projeto, a regra já foi aplicada em 23/12/2026 (`supabase/migrations/20261223_role_permissions.sql`).
+
+### Como a gravação funciona
+- Só as células alteradas são gravadas. Se duas pessoas mudarem a mesma célula, vale a primeira gravada e a outra pessoa recebe um aviso.
+- Se a escala não carregar, o app mostra a última cópia do aparelho, sem permitir edição.
+- O idioma é escolhido em cada aparelho.
+- Não coloque nomes nem turnos reais em `data.js`: esse arquivo pode ser lido sem login.
+
+### Testes
+`node --test` (Node 20 ou mais novo)
 
 ---
 

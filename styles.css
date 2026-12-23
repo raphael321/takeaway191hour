@@ -1582,6 +1582,36 @@ input:focus, select:focus {
 }
 
 /* ==========================================================================
+   READ-ONLY ACCESS (view-only account, or offline copy)
+   ========================================================================== */
+.access-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-left: 4px solid var(--alpine-gold);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+.read-only .mode-and-palette,
+.read-only .mode-hint,
+.read-only .col-add-emp,
+.read-only #btnUndo,
+.read-only #btnRedo,
+.read-only #btnManageStaff,
+.read-only #btnManagePresets,
+.read-only #btnSettings,
+.read-only #toolCopyPrevMonth,
+.read-only #toolImportJson,
+.read-only #toolClearMonth,
+.read-only #btnCloudPush { display: none; }
+.read-only .emp-th-btn,
+.read-only .shift-cell { cursor: default; }
+
+/* ==========================================================================
    RESPONSIVE ADJUSTMENTS
    ========================================================================== */
 @media (max-width: 860px) {

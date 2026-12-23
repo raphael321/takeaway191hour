@@ -82,7 +82,8 @@ alter default privileges for role postgres in schema tahour
 alter default privileges for role postgres in schema tahour
   grant usage, select on sequences to authenticated, service_role;
 
--- Row Level Security
+-- Row Level Security: everyone in authorized_users can read,
+-- only 'owner' and 'manager' can write.
 alter table tahour.authorized_users enable row level security;
 alter table tahour.roster_settings enable row level security;
 alter table tahour.staff_members enable row level security;
@@ -96,42 +97,42 @@ create policy "tahour_auth_users_select_own"
 create policy "tahour_settings_select" on tahour.roster_settings for select to authenticated
   using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
 create policy "tahour_settings_insert" on tahour.roster_settings for insert to authenticated
-  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 create policy "tahour_settings_update" on tahour.roster_settings for update to authenticated
-  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())))
-  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')))
+  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 create policy "tahour_settings_delete" on tahour.roster_settings for delete to authenticated
-  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 
 create policy "tahour_staff_select" on tahour.staff_members for select to authenticated
   using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
 create policy "tahour_staff_insert" on tahour.staff_members for insert to authenticated
-  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 create policy "tahour_staff_update" on tahour.staff_members for update to authenticated
-  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())))
-  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')))
+  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 create policy "tahour_staff_delete" on tahour.staff_members for delete to authenticated
-  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 
 create policy "tahour_presets_select" on tahour.shift_presets for select to authenticated
   using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
 create policy "tahour_presets_insert" on tahour.shift_presets for insert to authenticated
-  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 create policy "tahour_presets_update" on tahour.shift_presets for update to authenticated
-  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())))
-  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')))
+  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 create policy "tahour_presets_delete" on tahour.shift_presets for delete to authenticated
-  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 
 create policy "tahour_entries_select" on tahour.schedule_entries for select to authenticated
   using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
 create policy "tahour_entries_insert" on tahour.schedule_entries for insert to authenticated
-  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 create policy "tahour_entries_update" on tahour.schedule_entries for update to authenticated
-  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())))
-  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')))
+  with check (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 create policy "tahour_entries_delete" on tahour.schedule_entries for delete to authenticated
-  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid())));
+  using (exists (select 1 from tahour.authorized_users au where au.user_id = (select auth.uid()) and au.role in ('owner', 'manager')));
 
 -- Expose `tahour` alongside `public` and `graphql_public` in PostgREST
 alter role authenticator set pgrst.db_schemas = 'public, graphql_public, tahour';

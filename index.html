@@ -134,6 +134,12 @@
       </div>
     </header>
 
+    <!-- Shown when the schedule cannot be edited (view-only account or offline copy) -->
+    <div id="accessBanner" class="access-banner hidden no-print" role="status">
+      <span id="accessBannerText"></span>
+      <button type="button" id="btnRetryLoad" class="btn btn-soft btn-sm" data-i18n="retryBtn">Erneut versuchen</button>
+    </div>
+
     <!-- Sub-toolbar: Quick Paint Mode + Management Buttons + Tools Dropdown -->
     <section class="control-bar no-print">
       <div class="mode-and-palette">
@@ -173,7 +179,6 @@
           </button>
           <div id="toolsDropdown" class="dropdown-menu hidden" role="menu">
             <button type="button" class="dropdown-item" id="toolCopyPrevMonth" data-i18n="copyPrevMonth">Vom Vormonat kopieren</button>
-            <button type="button" class="dropdown-item" id="toolLoadDemo" data-i18n="loadDemoData">Beispiel Dez 2026 laden</button>
             <div class="dropdown-sep"></div>
             <button type="button" class="dropdown-item" id="toolExportCsv" data-i18n="exportCsv">Als Tabelle exportieren (.csv)</button>
             <button type="button" class="dropdown-item" id="toolExportJson" data-i18n="exportJson">Backup speichern (.json)</button>
@@ -554,6 +559,7 @@
   <script src="supabase-config.js"></script>
   <script src="i18n.js"></script>
   <script src="data.js"></script>
+  <script src="sync-core.js"></script>
   <script src="supabase-sync.js"></script>
   <script src="app.js"></script>
 </body>

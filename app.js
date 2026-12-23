@@ -20,6 +20,16 @@
   let activePatternEmpId = null;
   let cloudStatusState = 'local';
 
+  // Access: in cloud mode nothing can be edited until the real schedule is loaded
+  const LANG_KEY = 'ta191_lang';
+  let cloudMode = false;
+  let cloudLoaded = false;
+  let cloudRole = null;
+
+  function canEdit() {
+    return !cloudMode || (cloudLoaded && (cloudRole === 'owner' || cloudRole === 'manager'));
+  }
+
   const undoStack = [];
   const redoStack = [];
   let toastTimer = null;
@@ -41,6 +51,10 @@
   }
 
   function getLang() {
+    // Per device, so one person switching language does not change it for everyone
+    let saved = null;
+    try { saved = localStorage.getItem(LANG_KEY); } catch (_) {}
+    if (saved && window.TA191_I18N[saved]) return saved;
     return (state && state.settings && state.settings.lang) || 'de';
   }
 
@@ -145,12 +159,12 @@
     });
   }
 
-  function showToast(msg) {
+  function showToast(msg, ms) {
     const el = document.getElementById('toast');
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), ms || 2400);
   }
 
   // ========================================================================
@@ -161,9 +175,7 @@
       settings: clone(window.TA191_DEFAULTS.settings),
       staff: clone(window.TA191_DEFAULTS.staff),
       presets: clone(window.TA191_DEFAULTS.presets),
-      schedules: {
-        '2026-12': window.TA191_getSampleDecember2026()
-      }
+      schedules: {}
     };
   }
 
@@ -186,15 +198,24 @@
     return createInitialState();
   }
 
-  function saveState(skipCloud) {
+  function saveState() {
+    if (cloudMode) {
+      if (!canEdit()) return;
+      window.TA191_CLOUD.persist(state);
+      window.TA191_CLOUD.scheduleSync();
+      return;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (err) {
       console.warn('Could not save state:', err);
     }
-    if (!skipCloud && window.TA191_CLOUD && window.TA191_CLOUD.isConfigured() && window.TA191_CLOUD.getUser()) {
-      window.TA191_CLOUD.scheduleAutoPush(() => state);
-    }
+  }
+
+  function clearHistory() {
+    undoStack.length = 0;
+    redoStack.length = 0;
+    updateHistoryButtons();
   }
 
   function pushHistory() {
@@ -205,7 +226,7 @@
   }
 
   function undo() {
-    if (!undoStack.length) return;
+    if (!canEdit() || !undoStack.length) return;
     redoStack.push(clone(state));
     state = undoStack.pop();
     saveState();
@@ -216,7 +237,7 @@
   }
 
   function redo() {
-    if (!redoStack.length) return;
+    if (!canEdit() || !redoStack.length) return;
     undoStack.push(clone(state));
     state = redoStack.pop();
     saveState();
@@ -568,7 +589,18 @@
     document.getElementById('printFooterRight').textContent = new Date().toLocaleDateString();
   }
 
+  function updateAccessUI() {
+    const locked = !canEdit();
+    if (locked) editMode = 'edit';
+    document.body.classList.toggle('read-only', locked);
+    const banner = document.getElementById('accessBanner');
+    banner.classList.toggle('hidden', !locked);
+    document.getElementById('accessBannerText').textContent = cloudLoaded ? t('bannerViewOnly') : t('bannerOffline');
+    document.getElementById('btnRetryLoad').classList.toggle('hidden', cloudLoaded);
+  }
+
   function renderAll() {
+    updateAccessUI();
     applyTranslations();
     renderTable();
   }
@@ -578,7 +610,7 @@
   // ========================================================================
   function openPopover(day, empId, cellEl) {
     const emp = state.staff.find((e) => e.id === empId);
-    if (!emp) return;
+    if (!emp || !canEdit()) return;
 
     // Remove previous highlight
     document.querySelectorAll('.shift-cell.is-selected').forEach((el) => el.classList.remove('is-selected'));
@@ -736,7 +768,7 @@
   // --- Weekly Pattern Modal ---
   function openPatternModal(empId) {
     const emp = state.staff.find((e) => e.id === empId);
-    if (!emp) return;
+    if (!emp || !canEdit()) return;
     activePatternEmpId = empId;
 
     document.getElementById('patternModalTitle').textContent = t('patternModalTitle', { name: emp.name });
@@ -848,19 +880,121 @@
   }
 
   async function handleFullSignOut() {
-    if (window.TA191_CLOUD) {
-      await window.TA191_CLOUD.signOut();
+    const cloud = window.TA191_CLOUD;
+    if (cloudLoaded && canEdit() && cloud.hasPending(state)) {
+      try { await cloud.sync(false); } catch (_) {}
+      if (cloud.hasPending(state) && !confirm(t('confirmSignOutPending'))) return;
     }
-    // Clear cached schedule data from localStorage for counter/shared-PC privacy
+    // Clear cached schedule data from this device for counter/shared-PC privacy
+    cloud.resetSession();
+    cloud.clearCache();
     try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    leaveCloud();
+    setGateError('');
+    await cloud.signOut();
+    showToast(t('toastSignedOut'));
+  }
+
+  /** Drop everything on screen and go back to the login. */
+  function leaveCloud() {
+    cloudLoaded = false;
+    cloudRole = null;
+    state = createInitialState();
+    clearHistory();
     closePopover();
     closeModals();
-    refreshCloudModalSections();
-    if (window.TA191_CLOUD && window.TA191_CLOUD.isConfigured()) {
-      setGateError('');
-      showLoginGate(false);
+    renderAll();
+    showLoginGate(false);
+  }
+
+  function describeConflicts(conflicts) {
+    const labels = conflicts.map((c) => {
+      if (c.table !== 'entries') return c.row.name || c.row.label || t('settings');
+      const emp = state.staff.find((e) => e.id === c.row.staff_id);
+      return `${emp ? emp.name : '?'} ${c.row.day}.${Number(c.row.month_key.slice(5))}.`;
+    });
+    const list = [...new Set(labels)];
+    return list.slice(0, 4).join(', ') + (list.length > 4 ? ' …' : '');
+  }
+
+  function applyCloudState(next, info) {
+    cloudLoaded = true;
+    state = next;
+    if (info.changed) {
+      // Undo steps hold full copies and would revert a colleague's edits
+      clearHistory();
+      renderAll();
     }
-    showToast(t('toastSignedOut'));
+    if (info.conflicts.length) {
+      showToast(t('toastConflict', { cells: describeConflicts(info.conflicts) }), 9000);
+    }
+  }
+
+  /**
+   * Load the real schedule. If that fails, show the last copy from this
+   * device read-only. Returns false when there is nothing to show.
+   */
+  async function enterCloud(profile) {
+    const cloud = window.TA191_CLOUD;
+    const cached = cloud.readCache();
+    cloudLoaded = false;
+    cloudRole = profile ? profile.role : null;
+    clearHistory();
+    if (cached) state = cached.state;
+
+    if (profile) {
+      try {
+        await cloud.start({
+          getState: () => (cached || cloudLoaded ? state : null),
+          apply: applyCloudState,
+          canWrite: () => cloudRole === 'owner' || cloudRole === 'manager'
+        });
+      } catch (err) {
+        console.warn('Could not load schedule:', err);
+      }
+      if (!cloud.getUser()) return false;
+    }
+    if (!cloudLoaded) {
+      cloud.resetSession();
+      if (!cached) {
+        showLoginGate(false);
+        setGateError(t('loginLoadFailed'));
+        return false;
+      }
+    }
+    renderAll();
+    showAppShell(true);
+    refreshCloudModalSections();
+    return cloudLoaded;
+  }
+
+  /** Reconnect an existing session (page load, retry button, back online). */
+  async function resumeSession() {
+    const cloud = window.TA191_CLOUD;
+    const check = await cloud.checkAuthorized();
+    if (check.ok) return enterCloud(check.profile);
+    if (check.reason === 'error') return enterCloud(null); // connection problem, keep the session
+    if (check.reason === 'unauthorized') cloud.clearCache();
+    leaveCloud();
+    if (check.reason !== 'no_user') {
+      await cloud.signOut();
+      setGateError(t(check.reason === 'schema_not_exposed' ? 'loginSchemaNotExposed' : 'loginUnauthorized'));
+    }
+    return false;
+  }
+
+  let resuming = false;
+  async function retryLoad() {
+    if (resuming || !cloudMode || cloudLoaded) return;
+    resuming = true;
+    try { await resumeSession(); } finally { resuming = false; }
+  }
+
+  function gateErrorText(err) {
+    if (err && err.code === 'schema_not_exposed') return t('loginSchemaNotExposed');
+    if (err && err.code === 'unauthorized') return t('loginUnauthorized');
+    if (err && err.code === 'error') return t('loginLoadFailed');
+    return (err && err.message) || 'Login failed';
   }
 
   // --- Cloud / Supabase & Login Modal ---
@@ -886,6 +1020,13 @@
     const btn = document.getElementById('btnCloud');
     if (btn) btn.title = detail || lbl.textContent;
     refreshCloudModalSections();
+
+    // Session expired or ended in another tab: lock the screen
+    if (cloudLoaded && !window.TA191_CLOUD.getUser()) {
+      window.TA191_CLOUD.resetSession();
+      leaveCloud();
+      setGateError(t('loginSessionExpired'));
+    }
   }
 
   function refreshCloudModalSections() {
@@ -925,22 +1066,13 @@
     openModal('cloudModal');
   }
 
-  async function pullFromCloud(silentIfEmpty) {
-    if (!window.TA191_CLOUD || !window.TA191_CLOUD.isConfigured()) return;
+  async function syncNow(doneKey) {
+    if (!cloudLoaded) return retryLoad();
     try {
-      const remote = await window.TA191_CLOUD.pullState();
-      if (remote) {
-        state = remote;
-        saveState(true);
-        renderAll();
-        if (!silentIfEmpty) showToast(t('toastCloudPulled'));
-      } else if (!silentIfEmpty) {
-        // DB is empty -> push current initial staff & schedule up
-        await window.TA191_CLOUD.pushState(state);
-        showToast(t('toastCloudPushed'));
-      }
+      await window.TA191_CLOUD.sync(true);
+      showToast(t(doneKey));
     } catch (err) {
-      showToast(t('toastCloudError', { msg: err.message || 'Pull failed' }));
+      showToast(t('toastCloudError', { msg: err.message || 'Sync failed' }));
     }
   }
 
@@ -974,14 +1106,12 @@
     if (!ok) return;
 
     pushHistory();
-    const daysInCurr = getDaysInMonth(currentYear, currentMonth);
     const targetKey = getMonthKey(currentYear, currentMonth);
-    const copied = {};
-    for (let d = 1; d <= daysInCurr; d++) {
-      if (prevData[String(d)]) {
-        copied[String(d)] = clone(prevData[String(d)]);
-      }
-    }
+    const copied = window.TA191_SYNC_CORE.copyMonthByWeekday(
+      prevData,
+      getDaysInMonth(prevY, prevM),
+      getDaysInMonth(currentYear, currentMonth)
+    );
     state.schedules[targetKey] = copied;
     saveState();
     renderTable();
@@ -1096,28 +1226,6 @@
     showToast(t('toastCleared'));
   }
 
-  function loadDecemberDemo() {
-    if (!confirm(t('confirmLoadDemo'))) return;
-    pushHistory();
-    // Ensure default staff exist if user deleted them all
-    if (!state.staff.length) {
-      state.staff = clone(window.TA191_DEFAULTS.staff);
-    } else {
-      const existingIds = new Set(state.staff.map((e) => e.id));
-      window.TA191_DEFAULTS.staff.forEach((defEmp) => {
-        if (!existingIds.has(defEmp.id)) {
-          state.staff.push(clone(defEmp));
-        }
-      });
-    }
-    state.schedules['2026-12'] = window.TA191_getSampleDecember2026();
-    currentYear = 2026;
-    currentMonth = 11;
-    saveState();
-    renderAll();
-    showToast(t('toastDemoLoaded'));
-  }
-
   // ========================================================================
   // EVENT WIRING
   // ========================================================================
@@ -1163,8 +1271,8 @@
     // Language switch
     document.querySelectorAll('.lang-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
+        try { localStorage.setItem(LANG_KEY, btn.dataset.lang); } catch (_) {}
         state.settings.lang = btn.dataset.lang;
-        saveState();
         closePopover();
         renderAll();
       });
@@ -1237,7 +1345,7 @@
 
     // Drag-to-paint in Quick Stamp mode
     table.addEventListener('mousedown', (e) => {
-      if (editMode !== 'paint' || e.button !== 0) return;
+      if (editMode !== 'paint' || e.button !== 0 || !canEdit()) return;
       const cell = e.target.closest('.shift-cell');
       if (!cell || !activeStamp) return;
       e.preventDefault();
@@ -1364,19 +1472,15 @@
       const key = document.getElementById('cloudKeyInput').value.trim();
       const schema = document.getElementById('cloudSchemaInput').value.trim() || 'public';
       if (!url || !key) return;
+      // Reload so data from the previous database can never mix with the new one
       window.TA191_CLOUD.saveStoredConfig(url, key, schema);
-      await window.TA191_CLOUD.initClient(updateCloudStatusUI);
-      refreshCloudModalSections();
-      showToast(t('toastCloudConnected'));
+      window.location.reload();
     });
 
     document.getElementById('btnCloudDisconnect').addEventListener('click', () => {
       if (!window.TA191_CLOUD) return;
       window.TA191_CLOUD.saveStoredConfig('', '');
-      document.getElementById('cloudUrlInput').value = '';
-      document.getElementById('cloudKeyInput').value = '';
-      refreshCloudModalSections();
-      showToast(t('toastSignedOut'));
+      window.location.reload();
     });
 
     document.getElementById('cloudLoginForm').addEventListener('submit', async (e) => {
@@ -1385,13 +1489,12 @@
       const email = document.getElementById('cloudEmailInput').value.trim();
       const password = document.getElementById('cloudPasswordInput').value;
       try {
-        await window.TA191_CLOUD.signIn(email, password);
+        const profile = await window.TA191_CLOUD.signIn(email, password);
         document.getElementById('cloudPasswordInput').value = '';
-        refreshCloudModalSections();
-        await pullFromCloud(false);
-        showToast(t('toastSignedIn'));
+        closeModals();
+        if (await enterCloud(profile)) showToast(t('toastSignedIn'));
       } catch (err) {
-        showToast(t('toastCloudError', { msg: err.message || 'Login failed' }));
+        showToast(t('toastCloudError', { msg: gateErrorText(err) }));
       }
     });
 
@@ -1412,35 +1515,37 @@
       submitLbl.textContent = t('loginSigningIn');
 
       try {
-        await window.TA191_CLOUD.signIn(email, password);
+        const profile = await window.TA191_CLOUD.signIn(email, password);
         document.getElementById('gatePasswordInput').value = '';
-        await pullFromCloud(false);
-        showAppShell(true);
-        refreshCloudModalSections();
-        showToast(t('toastSignedIn'));
+        if (await enterCloud(profile)) showToast(t('toastSignedIn'));
       } catch (err) {
-        if (err && err.code === 'schema_not_exposed') {
-          setGateError(t('loginSchemaNotExposed'));
-        } else if (err && err.code === 'unauthorized') {
-          setGateError(t('loginUnauthorized'));
-        } else {
-          setGateError((err && err.message) || 'Login failed');
-        }
+        setGateError(gateErrorText(err));
       } finally {
         submitBtn.disabled = false;
         submitLbl.textContent = t('loginBtn');
       }
     });
 
-    document.getElementById('btnCloudPull').addEventListener('click', () => pullFromCloud(false));
+    document.getElementById('btnCloudPull').addEventListener('click', () => syncNow('toastCloudPulled'));
+    document.getElementById('btnCloudPush').addEventListener('click', () => syncNow('toastCloudPushed'));
+    document.getElementById('btnRetryLoad').addEventListener('click', retryLoad);
 
-    document.getElementById('btnCloudPush').addEventListener('click', async () => {
-      if (!window.TA191_CLOUD) return;
-      try {
-        await window.TA191_CLOUD.pushState(state);
-        showToast(t('toastCloudPushed'));
-      } catch (err) {
-        showToast(t('toastCloudError', { msg: err.message || 'Push failed' }));
+    // Pick up colleagues' edits when coming back to the tab, and recover after going offline
+    const refresh = () => {
+      if (!cloudMode || document.hidden || !window.TA191_CLOUD.getUser()) return;
+      if (cloudLoaded) window.TA191_CLOUD.refreshIfStale(30000);
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', () => {
+      if (!cloudMode || !window.TA191_CLOUD.getUser()) return;
+      if (cloudLoaded) window.TA191_CLOUD.scheduleSync();
+      else retryLoad();
+    });
+    window.addEventListener('beforeunload', (e) => {
+      if (cloudMode && cloudLoaded && canEdit() && window.TA191_CLOUD.hasPending(state)) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     });
 
@@ -1466,7 +1571,6 @@
     });
 
     document.getElementById('toolCopyPrevMonth').addEventListener('click', copyFromPreviousMonth);
-    document.getElementById('toolLoadDemo').addEventListener('click', loadDecemberDemo);
     document.getElementById('toolExportCsv').addEventListener('click', exportCsvMonth);
     document.getElementById('toolExportJson').addEventListener('click', exportJsonBackup);
     document.getElementById('toolImportJson').addEventListener('click', () => {
@@ -1724,67 +1828,31 @@
   // ========================================================================
   // BOOTSTRAP
   // ========================================================================
-  function init() {
-    state = loadState();
-    // Default to December 2026 if sample is loaded and today is in 2026-12 (or use current date)
-    const now = new Date();
-    currentYear = now.getFullYear();
-    currentMonth = now.getMonth();
+  async function init() {
+    const cloud = window.TA191_CLOUD;
+    cloudMode = !!(cloud && cloud.hasConfig());
+    // Cloud mode starts empty: the schedule only ever comes from the server or
+    // from the copy this same user already loaded on this device.
+    state = cloudMode ? createInitialState() : loadState();
 
     bindEvents();
-    applyTranslations();
     updateHistoryButtons();
+    renderAll();
 
-    // Initialize Supabase & enforce private login gate when configured
-    if (window.TA191_CLOUD) {
-      const hasConfig = !!(
-        (window.TA191_SUPABASE_CONFIG && window.TA191_SUPABASE_CONFIG.url && window.TA191_SUPABASE_CONFIG.publishableKey) ||
-        localStorage.getItem('ta191_supabase_cfg_v1')
-      );
-
-      if (hasConfig) {
-        showLoginGate(true);
-      } else {
-        renderAll();
-        showAppShell(false);
-      }
-
-      window.TA191_CLOUD.initClient(updateCloudStatusUI).then(async (ready) => {
-        if (!ready) {
-          // Offline or not configured -> fall back cleanly
-          if (hasConfig) {
-            showLoginGate(false);
-            setGateError('Unable to reach Supabase right now. Check your internet connection.');
-          } else {
-            renderAll();
-            showAppShell(false);
-          }
-          return;
-        }
-
-        if (window.TA191_CLOUD.getUser()) {
-          const check = await window.TA191_CLOUD.checkAuthorized();
-          if (check.ok) {
-            await pullFromCloud(true);
-            renderAll();
-            showAppShell(true);
-            return;
-          }
-          // Existing session isn't authorized or schema isn't exposed yet
-          await window.TA191_CLOUD.signOut();
-          showLoginGate(false);
-          if (check.reason === 'schema_not_exposed') {
-            setGateError(t('loginSchemaNotExposed'));
-          } else {
-            setGateError(t('loginUnauthorized'));
-          }
-        } else {
-          showLoginGate(false);
-        }
-      });
-    } else {
-      renderAll();
+    if (!cloudMode) {
       showAppShell(false);
+      return;
+    }
+
+    showLoginGate(true);
+    const ready = await cloud.initClient(updateCloudStatusUI);
+    if (!ready) {
+      showLoginGate(false);
+      setGateError(t('loginLoadFailed'));
+    } else if (cloud.getUser()) {
+      await resumeSession();
+    } else {
+      showLoginGate(false);
     }
   }
 
