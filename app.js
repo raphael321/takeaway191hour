@@ -405,8 +405,10 @@
       badgeHtml = `<span class="shift-badge type-sick">${escHtml(t('statusSickShort'))}</span>`;
     } else if (entry.type === 'shift') {
       const cat = entry.category || inferCategory(entry.blocks);
-      const label = formatBlocks(entry.blocks);
-      badgeHtml = `<span class="shift-badge cat-${escHtml(cat)}">${escHtml(label)}</span>`;
+      const label = (entry.blocks || [])
+        .map((b) => `<span class="time-range">${escHtml(formatBlocks([b]))}</span>`)
+        .join(' / ');
+      badgeHtml = `<span class="shift-badge cat-${escHtml(cat)}"><span>${label}</span></span>`;
     }
 
     const noteHtml = entry.note
@@ -587,6 +589,15 @@
     document.getElementById('printLegend').textContent = `${t('statusOffShort')} = ${t('statusOff')} · ${t('statusVacationShort')} = ${t('statusVacation')}`;
     document.getElementById('printFooterLeft').textContent = t('printFooterNote');
     document.getElementById('printFooterRight').textContent = new Date().toLocaleDateString();
+  }
+
+  /** Bring today's row into view inside the schedule (no-op for other months). */
+  function scrollToToday() {
+    const row = document.querySelector('#rosterBody tr.is-today');
+    if (!row) return;
+    const box = row.closest('.table-scroll');
+    const head = document.getElementById('rosterHead').offsetHeight;
+    box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - head - row.offsetHeight;
   }
 
   function updateAccessUI() {
@@ -863,6 +874,7 @@
     const shell = document.getElementById('appShell');
     if (gate) gate.classList.add('hidden');
     if (shell) shell.classList.remove('hidden');
+    scrollToToday();
     const signOutBtn = document.getElementById('btnHeaderSignOut');
     if (signOutBtn) signOutBtn.classList.toggle('hidden', !isAuthenticatedCloud);
   }
@@ -1266,6 +1278,7 @@
       closePopover();
       renderMonthSelectors();
       renderTable();
+      scrollToToday();
     });
 
     // Language switch
