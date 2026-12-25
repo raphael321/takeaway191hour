@@ -245,6 +245,7 @@ window.TA191_I18N = {
     autoCheckCol: "Check",
     autoDoubleOff: "Several days off in a row: {list}",
     autoIssue_away: "{job}: too many off",
+    autoIssue_none: "{job}: nobody there",
     autoIssue_open: "{job}: nobody opens",
     autoIssue_close: "{job}: nobody closes",
   },
@@ -482,6 +483,7 @@ window.TA191_I18N = {
     autoCheckCol: "Da controllare",
     autoDoubleOff: "Più giorni liberi di fila: {list}",
     autoIssue_away: "{job}: troppi liberi",
+    autoIssue_none: "{job}: nessuno presente",
     autoIssue_open: "{job}: nessuno apre",
     autoIssue_close: "{job}: nessuno chiude",
   },
@@ -719,6 +721,7 @@ window.TA191_I18N = {
     autoCheckCol: "Prüfen",
     autoDoubleOff: "Mehrere freie Tage hintereinander: {list}",
     autoIssue_away: "{job}: zu viele frei",
+    autoIssue_none: "{job}: niemand da",
     autoIssue_open: "{job}: niemand öffnet",
     autoIssue_close: "{job}: niemand schliesst",
   }

@@ -71,7 +71,7 @@
    *   prefer { date + staffId: presetId } (stay close to this plan), seed, steps
    * }
    * Returns { assignments: [{ date, staffId, presetId }], isLocked(entry),
-   *   issues: [{ date, group, kind: 'away' | 'open' | 'close' }],
+   *   issues: [{ date, group, kind: 'none' | 'away' | 'open' | 'close' }],
    *   doubleOff: [{ staffId, from, days }], shortRests, stats: { staffId: { days, hours } } }
    */
   function generate(o) {
@@ -164,12 +164,16 @@
 
     const awayIn = (g, n) => g.members.filter((p) => !works(p, n));
 
+    const helpers = people.filter((p) => p.group === 'allround');
+
     function groupState(g, n) {
       const shifts = g.members.map((p) => works(p, n)).filter(Boolean)
         .concat(g.others.map((id) => read(o.getEntry(toDate(n), id))).filter((x) => x && !x.off));
       const need = g.enough ? cover[g.name] || {} : {}; // too few people chosen to be there daily
       return {
         over: o.takeTurns && g.members.length > 1 ? Math.max(0, awayIn(g, n).length - g.limit) : 0,
+        // Nobody of this function there, and no all-rounder who could step in
+        none: !shifts.length && !helpers.some((p) => works(p, n)),
         noOpen: !!need.open && !shifts.some((x) => x.opens),
         noClose: !!need.close && !shifts.some((x) => x.closes),
         shifts
@@ -177,10 +181,11 @@
     }
 
     function dayCost(n) {
-      let c = 0;
+      // Spread days off over the whole team as well
+      let c = Math.pow(people.filter((p) => !works(p, n)).length, 2) * 25;
       groups.forEach((g) => {
         const s = groupState(g, n);
-        c += s.over * 4000 + (s.noOpen ? 1500 : 0) + (s.noClose ? 1500 : 0);
+        c += (s.none ? 5000 : 0) + s.over * 4000 + (s.noOpen ? 1500 : 0) + (s.noClose ? 1500 : 0);
         if (o.takeTurns) c += Math.pow(awayIn(g, n).length, 2) * 60;
         for (let i = 0; i < s.shifts.length; i++) {
           for (let j = i + 1; j < s.shifts.length; j++) if (s.shifts[i].id && s.shifts[i].id === s.shifts[j].id) c += 80;
@@ -347,6 +352,7 @@
     days.forEach((n) => groups.forEach((g) => {
       const s = groupState(g, n);
       const add = (kind) => issues.push({ date: toDate(n), group: g.name, kind });
+      if (s.none) { add('none'); return; }
       if (s.over) add('away');
       if (s.noOpen) add('open');
       if (s.noClose) add('close');

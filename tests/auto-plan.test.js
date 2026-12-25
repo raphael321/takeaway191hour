@@ -76,15 +76,26 @@ test('everyone works their days, never two of a function off, no days off in a r
   }
 });
 
-test('someone who is not selected creates no demand', () => {
-  const o = { ...base, dates: dates.slice(3), people: [person('a', { group: 'counter', presetIds: ['d'] })], others: [{ id: 'z', group: 'counter' }], cover: { counter: { open: false, close: false } } };
-  assert.deepStrictEqual(generate(o).issues, []);
+test('one counter person and one all-rounder are never off together', () => {
+  const people = [person('a', { group: 'counter', presetIds: ['d'] }), person('z', { offDays: [5, 0], presetIds: ['l'] }), person('k', { group: 'kitchen', maxDays: 6 }), person('m', { group: 'kitchen', maxDays: 6 })];
+  for (let seed = 1; seed <= 5; seed++) {
+    const o = { ...base, dates: dates.slice(3), people, others: [{ id: 'q', group: 'counter' }], cover: { counter: { open: true, close: false } }, seed };
+    const r = generate(o);
+    const w = check(o, r);
+    assert.deepStrictEqual([r.issues, r.doubleOff], [[], []]);
+    o.dates.map(toNum).forEach((n) => assert.ok(w.a.has(n) || w.z.has(n)));
+  }
+});
+
+test('a day without anyone of a function is reported', () => {
+  const o = { ...base, dates: dates.slice(3, 10), people: [person('a', { group: 'counter', presetIds: ['d'] })] };
+  assert.deepStrictEqual(generate(o).issues.map((x) => x.kind), ['none', 'none']);
 });
 
 test('a clash nobody can avoid is reported', () => {
   const people = [person('a', { group: 'kitchen' }), person('b', { group: 'kitchen' })];
   const o = { ...base, people, dates: dates.slice(3, 10), getEntry: (d, id) => (id === 'a' ? { type: 'vacation', blocks: [] } : null) };
-  assert.strictEqual(generate(o).issues.filter((x) => x.kind === 'away').length, 2);
+  assert.strictEqual(generate(o).issues.filter((x) => x.kind === 'none').length, 2);
 });
 
 test('a standing weekly timetable is reproduced', () => {
@@ -99,13 +110,13 @@ test('a standing weekly timetable is reproduced', () => {
     dec[d] = Object.fromEntries(Object.keys(plan).map((id) => [id, cellOf(plan[id][dow])]));
   }
   dec[8].v = cellOf('e'); // one odd day must not become a habit
-  const staff = [{ id: 'v', role: 'Pizza / Kitchen' }, { id: 'p', role: 'Pizza' }, { id: 'a', role: 'Counter' }];
+  const staff = [{ id: 'v', role: 'Pizza / Kitchen' }, { id: 'p', role: 'Pizza' }, { id: 'a', role: 'All-rounder' }];
   const s = suggest(staff, P, { '2026-12': dec });
   assert.ok(!s.people.v.presetIds.includes('e') && s.minRest === 10 && s.people.v.maxDays === 6 && s.people.a.maxDays === 5);
   assert.deepStrictEqual(s.cover.kitchen, { open: true, close: true });
   const o = {
     ...base, minRest: s.minRest, cover: s.cover, getEntry: (d, id) => (d.startsWith('2026-12') ? (dec[Number(d.slice(8))] || {})[id] : null),
-    people: staff.map((x) => ({ id: x.id, target: 0, group: roleGroup(x.role), ...s.people[x.id] }))
+    people: staff.map((x) => ({ id: x.id, target: 0, group: roleGroup(x.role) || 'allround', ...s.people[x.id] }))
   };
   const r = generate(o);
   assert.deepStrictEqual([r.issues, r.doubleOff], [[], []]);
