@@ -43,6 +43,7 @@ No banco deste projeto, a regra já foi aplicada em 23/12/2026 (`supabase/migrat
 Escolha os dias e as pessoas. O app mostra uma prévia e só grava em **Übernehmen**.
 - **Horários padrão:** cada pessoa trabalha os seus dias por semana, nos turnos de costume, lidos da própria escala (vistos pelo menos 2 vezes).
 - **Folgas:** distribuídas, sem duas seguidas e sem duas pessoas da mesma função (Pizza / Cozinha ou Counter) livres no mesmo dia, quando possível. A prévia mostra os dias em que não deu.
+- **Livres por dia:** no máximo 2 pessoas de folga no mesmo dia (dá para mudar); férias e doença não contam.
 - **Nunca quebra:** férias, doença, folgas fixas, turnos que cada um faz, dias e 50 h por semana, 6 dias seguidos e o descanso mínimo.
 - **Férias e doença:** pelo botão **Ferien** ou tocando no nome da pessoa dentro do Auto-Plan. O período entra direto na escala, mesmo passando de um mês para outro, e o app procura quem cobre os turnos que ficaram abertos.
 

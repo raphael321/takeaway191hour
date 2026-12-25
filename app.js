@@ -838,7 +838,7 @@
   }
 
   // --- Automatic Schedule Modal ---
-  const AUTO_KEY = 'ta191_autoplan_v3'; // last choices on this device (ids only, no names)
+  const AUTO_KEY = 'ta191_autoplan_v4'; // last choices on this device (ids only, no names)
   const WEEK = [1, 2, 3, 4, 5, 6, 0];
   let autoCfg = null;
   let autoPlan = null;
@@ -860,7 +860,7 @@
     if (!fresh) {
       try { saved = JSON.parse(localStorage.getItem(AUTO_KEY)); } catch (_) {}
     }
-    autoCfg = Object.assign({ weekdays: WEEK.slice(), keep: true, keepUsual: true, useOff: false, markOff: true, takeTurns: true }, base, saved || {});
+    autoCfg = Object.assign({ weekdays: WEEK.slice(), keep: true, keepUsual: true, useOff: false, markOff: true, takeTurns: true, maxOff: 2 }, base, saved || {});
     // Staff or shifts may have changed since the choices were saved
     const valid = new Set(state.presets.map((p) => p.id));
     autoCfg.cover = base.cover; // always read from the schedule
@@ -1068,6 +1068,7 @@
     }).join('');
 
     document.getElementById('autoRest').value = String(autoCfg.minRest);
+    document.getElementById('autoMaxOff').value = String(autoCfg.maxOff);
     document.getElementById('autoKeep').checked = autoCfg.keep;
     document.getElementById('autoUseOff').checked = autoCfg.useOff;
     document.getElementById('autoUseOff').disabled = !autoCfg.keep;
@@ -1109,6 +1110,7 @@
       dates,
       cover: autoCfg.cover,
       takeTurns: autoCfg.takeTurns,
+      maxOff: autoCfg.maxOff,
       getEntry: entryAt,
       keepExisting: autoCfg.keep,
       useOff: autoCfg.useOff,
@@ -1142,7 +1144,7 @@
     const staffName = (id) => (state.staff.find((e) => e.id === id) || {}).name || '?';
     const byDay = {};
     res.issues.forEach((x) => {
-      (byDay[x.date] = byDay[x.date] || []).push(t('autoIssue_' + x.kind, { job: t('job_' + x.group) }));
+      (byDay[x.date] = byDay[x.date] || []).push(t('autoIssue_' + x.kind, { job: x.group ? t('job_' + x.group) : '', n: x.count }));
     });
     const count = Object.keys(byDay).length;
 
@@ -1197,6 +1199,7 @@
     $('autoApply').addEventListener('click', applyAutoPlan);
     $('autoForm').addEventListener('submit', (e) => { e.preventDefault(); runAutoPlan(false); });
     $('autoRest').addEventListener('change', (e) => { autoCfg.minRest = Number(e.target.value); });
+    $('autoMaxOff').addEventListener('change', (e) => { autoCfg.maxOff = Number(e.target.value); });
     $('autoKeep').addEventListener('change', (e) => {
       autoCfg.keep = e.target.checked;
       $('autoUseOff').disabled = !autoCfg.keep;

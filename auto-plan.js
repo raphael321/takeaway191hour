@@ -68,10 +68,11 @@
    *   dates: ['YYYY-MM-DD'], getEntry(date, staffId),
    *   cover: { group: { open, close } } (what each function must cover daily),
    *   keepExisting, useOff (kept days off may be used), takeTurns, minRest,
+   *   maxOff (most people with a day off per day; vacation and sick do not count),
    *   prefer { date + staffId: presetId } (stay close to this plan), seed, steps
    * }
    * Returns { assignments: [{ date, staffId, presetId }], isLocked(entry),
-   *   issues: [{ date, group, kind: 'none' | 'away' | 'open' | 'close' }],
+   *   issues: [{ date, group, kind: 'none' | 'away' | 'open' | 'close' | 'many', count? }],
    *   doubleOff: [{ staffId, from, days }], shortRests, stats: { staffId: { days, hours } } }
    */
   function generate(o) {
@@ -180,9 +181,12 @@
       };
     }
 
+    const offCount = (n) => people.filter((p) => (p.plan.get(n) || {}).off === 'off').length;
+    const maxOff = o.maxOff || Infinity;
+
     function dayCost(n) {
       // Spread days off over the whole team as well
-      let c = Math.pow(people.filter((p) => !works(p, n)).length, 2) * 25;
+      let c = Math.pow(people.filter((p) => !works(p, n)).length, 2) * 25 + Math.max(0, offCount(n) - maxOff) * 4500;
       groups.forEach((g) => {
         const s = groupState(g, n);
         c += (s.none ? 5000 : 0) + s.over * 4000 + (s.noOpen ? 1500 : 0) + (s.noClose ? 1500 : 0);
@@ -349,6 +353,9 @@
       });
     });
     const issues = [];
+    days.forEach((n) => {
+      if (offCount(n) > maxOff) issues.push({ date: toDate(n), group: null, kind: 'many', count: offCount(n) });
+    });
     days.forEach((n) => groups.forEach((g) => {
       const s = groupState(g, n);
       const add = (kind) => issues.push({ date: toDate(n), group: g.name, kind });
@@ -409,15 +416,22 @@
         if (e.type === 'shift') { w.worked += 1; total += 1; }
       });
 
-      // Usual shift of a weekday: seen at least twice and most of the last 4 times
+      // Usual shift of a weekday: seen at least twice and more often than any other in the last 4 times
       const usual = {};
       Object.keys(byDow).forEach((dow) => {
         const last = byDow[dow].slice(0, 4);
         const counts = {};
         last.forEach((x) => { counts[x] = (counts[x] || 0) + 1; });
         const top = most(counts);
-        if (top !== 'other' && counts[top] >= 2 && counts[top] > last.length / 2) usual[dow] = top;
+        const rival = Object.keys(counts).some((x) => x !== top && counts[x] === counts[top]);
+        if (top !== 'other' && counts[top] >= 2 && !rival) usual[dow] = top;
       });
+
+      // Fixed days off: never worked on that weekday. Seen once is enough if this
+      // person has never been off on a weekday they also work (e.g. free weekends).
+      const never = [1, 2, 3, 4, 5, 6, 0].filter((d) => byDow[d] && byDow[d].every((x) => x === 'off'));
+      const steady = Object.keys(byDow).length === 7 && Object.values(byDow).every((l) => l.every((x) => (x === 'off') === (l[0] === 'off')));
+      const fixedOff = never.filter((d) => steady || usual[d] === 'off');
 
       const own = Object.keys(used[emp.id]).filter((id) => used[emp.id][id] >= 2 || (groupShifts[g] && groupShifts[g].has(id)));
       const known = total >= 4 && own.length > 0;
@@ -426,7 +440,7 @@
       people[emp.id] = {
         on: true,
         maxDays: Math.min(6, Math.max(1, full.length > 1 ? full[Math.floor(full.length / 2)] : 5)),
-        offDays: known ? [1, 2, 3, 4, 5, 6, 0].filter((d) => usual[d] === 'off' && !byDow[d].some((x) => x !== 'off')) : [],
+        offDays: known ? fixedOff : [],
         presetIds: presets.filter((p) => !allowed || allowed.has(p.id)).map((p) => p.id),
         usual
       };

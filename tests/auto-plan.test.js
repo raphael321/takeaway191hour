@@ -150,3 +150,28 @@ test('job groups are read from the role text', () => {
   assert.deepStrictEqual(['Pizza / Kitchen', 'Day / Counter', 'Midday / Service', 'Morning / Prep', 'All-rounder', ''].map(roleGroup),
     ['kitchen', 'counter', 'counter', 'kitchen', null, null]);
 });
+
+test('at most two people off per day, vacation not counted', () => {
+  const people = [person('a', { offDays: [5, 0], presetIds: ['l'] }), person('v', { group: 'kitchen', maxDays: 6, offDays: [6] }), person('p', { group: 'kitchen', maxDays: 6, offDays: [1] }),
+    person('r', { group: 'kitchen' }), person('e', { group: 'counter', presetIds: ['d'] }), person('t', { group: 'counter', presetIds: ['m'] }), person('n', { group: 'counter', offDays: [6, 0], presetIds: ['e'] })];
+  const kitchen = { kitchen: { open: true, close: true } };
+  const vac = (d, id) => (id === 'n' && d < '2027-01-11' ? { type: 'vacation', blocks: [] } : null);
+  for (let seed = 1; seed <= 6; seed++) {
+    const o = { ...base, dates: dates.slice(3), people, cover: kitchen, maxOff: 2, minRest: 10, seed, getEntry: seed % 2 ? () => null : vac };
+    const r = generate(o);
+    check(o, r);
+    assert.deepStrictEqual(r.issues.filter((x) => x.kind !== 'away'), [], `seed ${seed}`);
+  }
+});
+
+test('free weekends seen only once are still recognised, irregular days off are not', () => {
+  const dec = {};
+  for (let d = 7; d <= 18; d++) {
+    const dow = dowOf(toNum(`2026-12-${String(d).padStart(2, '0')}`));
+    dec[d] = { a: cellOf([0, 6].includes(dow) ? 'off' : 'e'), r: cellOf([9, 13, 17].includes(d) ? 'off' : 'l') };
+  }
+  dec[19] = { a: { type: 'vacation', blocks: [] } };
+  const s = suggest([{ id: 'a', role: 'Counter' }, { id: 'r', role: 'Pizza' }], P, { '2026-12': dec });
+  assert.deepStrictEqual(s.people.a.offDays, [6, 0]);
+  assert.ok(!s.people.r.offDays.includes(3) && !s.people.r.offDays.includes(4));
+});
