@@ -838,7 +838,7 @@
   }
 
   // --- Automatic Schedule Modal ---
-  const AUTO_KEY = 'ta191_autoplan_v1'; // last choices on this device (ids only, no names)
+  const AUTO_KEY = 'ta191_autoplan_v3'; // last choices on this device (ids only, no names)
   const WEEK = [1, 2, 3, 4, 5, 6, 0];
   let autoCfg = null;
   let autoPlan = null;
@@ -860,13 +860,14 @@
     if (!fresh) {
       try { saved = JSON.parse(localStorage.getItem(AUTO_KEY)); } catch (_) {}
     }
-    autoCfg = Object.assign({ weekdays: WEEK.slice(), minRest: 11, keep: true, useOff: false, markOff: true, takeTurns: true }, base, saved || {});
+    autoCfg = Object.assign({ weekdays: WEEK.slice(), keep: true, keepUsual: true, useOff: false, markOff: true, takeTurns: true }, base, saved || {});
     // Staff or shifts may have changed since the choices were saved
     const valid = new Set(state.presets.map((p) => p.id));
+    autoCfg.cover = base.cover; // always read from the schedule
     autoCfg.people = {};
     state.staff.forEach((e) => {
       const p = (saved && saved.people && saved.people[e.id]) || base.people[e.id];
-      autoCfg.people[e.id] = Object.assign({}, p, { presetIds: p.presetIds.filter((id) => valid.has(id)) });
+      autoCfg.people[e.id] = Object.assign({}, p, { usual: base.people[e.id].usual, presetIds: p.presetIds.filter((id) => valid.has(id)) });
     });
   }
 
@@ -1066,25 +1067,13 @@
         </div>`;
     }).join('');
 
-    const need = (d, id) => (autoCfg.needs[d] && autoCfg.needs[d][id]) || 0;
-    document.getElementById('autoNeeds').innerHTML = `
-      <table class="auto-needs">
-        <thead><tr><th></th>${WEEK.map((d) => `<th>${escHtml(wd[d])}</th>`).join('')}</tr></thead>
-        <tbody>${state.presets.map((p) => {
-          const label = p.label || formatBlocks(p.blocks);
-          return `<tr><th>${escHtml(label)}</th>${WEEK.map((d) => `
-            <td><button type="button" class="auto-need ${need(d, p.id) ? 'on' : ''}" data-need-day="${d}" data-need-preset="${escHtml(p.id)}"
-              aria-label="${escHtml(`${label} ${wd[d]}: ${need(d, p.id)}`)}">${need(d, p.id)}</button></td>`).join('')}</tr>`;
-        }).join('')}</tbody>
-        <tfoot><tr><th>${escHtml(t('autoTotal'))}</th>${WEEK.map((d) => `<td>${state.presets.reduce((n, p) => n + need(d, p.id), 0)}</td>`).join('')}</tr></tfoot>
-      </table>`;
-
     document.getElementById('autoRest').value = String(autoCfg.minRest);
     document.getElementById('autoKeep').checked = autoCfg.keep;
     document.getElementById('autoUseOff').checked = autoCfg.useOff;
     document.getElementById('autoUseOff').disabled = !autoCfg.keep;
     document.getElementById('autoMarkOff').checked = autoCfg.markOff;
     document.getElementById('autoTurns').checked = autoCfg.takeTurns;
+    document.getElementById('autoUsual').checked = autoCfg.keepUsual;
   }
 
   function toggleIn(list, value) {
@@ -1092,14 +1081,7 @@
     if (i === -1) list.push(value); else list.splice(i, 1);
   }
 
-  function jobGroups() {
-    const groups = {};
-    state.staff.forEach((e) => {
-      const g = window.TA191_AUTO_PLAN.roleGroup(e.role);
-      if (g) (groups[g] = groups[g] || []).push(e.id);
-    });
-    return groups;
-  }
+  const jobGroupOf = (emp) => window.TA191_AUTO_PLAN.roleGroup(emp.role) || 'allround';
 
   function runAutoPlan(stayClose) {
     const previous = stayClose && autoPlan ? autoPlan.assigned : null;
@@ -1112,12 +1094,9 @@
     }
     const people = state.staff
       .filter((e) => autoCfg.people[e.id] && autoCfg.people[e.id].on)
-      .map((e) => Object.assign({ id: e.id, target: e.targetHours }, autoCfg.people[e.id]));
-    const needed = dates.some((d) => {
-      const n = autoCfg.needs[new Date(d + 'T12:00:00').getDay()] || {};
-      return state.presets.some((p) => n[p.id] > 0);
-    });
-    if (!dates.length || !people.length || !needed) {
+      .map((e) => Object.assign({ id: e.id, target: e.targetHours, group: jobGroupOf(e) }, autoCfg.people[e.id],
+        autoCfg.keepUsual ? {} : { usual: {} }));
+    if (!dates.length || !people.some((p) => p.presetIds.length)) {
       showToast(t('autoNothing'), 5000);
       return;
     }
@@ -1125,15 +1104,15 @@
 
     const res = window.TA191_AUTO_PLAN.generate({
       people,
-      allStaffIds: state.staff.map((e) => e.id),
+      others: state.staff.filter((e) => !autoCfg.people[e.id].on).map((e) => ({ id: e.id, group: jobGroupOf(e) })),
       presets: state.presets,
       dates,
-      needs: autoCfg.needs,
+      cover: autoCfg.cover,
+      takeTurns: autoCfg.takeTurns,
       getEntry: entryAt,
       keepExisting: autoCfg.keep,
       useOff: autoCfg.useOff,
       prefer: previous,
-      groups: autoCfg.takeTurns ? jobGroups() : {},
       minRest: autoCfg.minRest,
       seed: Math.floor(Math.random() * 1e9) + 1
     });
@@ -1159,21 +1138,20 @@
   function renderAutoResult() {
     const { dates, people, res, changes } = autoPlan;
     const wd = t('weekdaysShort');
-    const nameOf = (id) => (state.presets.find((p) => p.id === id) || {}).label || '?';
     const dayLabel = (date) => `${wd[new Date(date + 'T12:00:00').getDay()]} ${Number(date.slice(8))}.`;
-    const missing = res.gaps.reduce((n, g) => n + g.missing, 0);
-    const gapDays = {};
-    res.gaps.forEach((g) => {
-      (gapDays[g.date] = gapDays[g.date] || []).push(`${g.missing > 1 ? g.missing + '× ' : ''}${nameOf(g.presetId)}`);
+    const staffName = (id) => (state.staff.find((e) => e.id === id) || {}).name || '?';
+    const byDay = {};
+    res.issues.forEach((x) => {
+      (byDay[x.date] = byDay[x.date] || []).push(t('autoIssue_' + x.kind, { job: t('job_' + x.group) }));
     });
+    const count = Object.keys(byDay).length;
 
     document.getElementById('autoSummary').innerHTML = `
-      <p class="auto-status ${missing ? 'warn' : 'ok'}">${escHtml(missing ? t('autoGaps', { n: missing, total: res.slots }) : t('autoComplete', { total: res.slots }))}</p>
-      ${missing ? `<p class="auto-hint">${escHtml(t('autoGapsHint'))}</p>` : ''}
-      ${res.clashes.length ? `<p class="auto-status warn">${escHtml(t('autoClash', {
-        list: res.clashes.slice(0, 6).map((c) => `${t('job_' + c.group)} ${dayLabel(c.date)}`).join(', ') + (res.clashes.length > 6 ? ' …' : '')
+      <p class="auto-status ${count ? 'warn' : 'ok'}">${escHtml(count ? t('autoCheck', { n: count, total: dates.length }) : t('autoAllGood'))}</p>
+      ${count ? `<p class="auto-hint">${escHtml(t('autoCheckHint'))}</p>` : ''}
+      ${res.doubleOff.length ? `<p class="auto-hint">${escHtml(t('autoDoubleOff', {
+        list: res.doubleOff.slice(0, 6).map((x) => `${staffName(x.staffId)} ${dayLabel(x.from)} (${x.days})`).join(', ') + (res.doubleOff.length > 6 ? ' …' : '')
       }))}</p>` : ''}
-      ${res.extras ? `<p class="auto-hint">${escHtml(t('autoExtras', { n: res.extras }))}</p>` : ''}
       <p class="auto-hint">${escHtml(t('autoTapPerson'))}</p>
       ${res.shortRests ? `<p class="auto-hint">${escHtml(t('autoShortRest', { n: res.shortRests }))}</p>` : ''}`;
 
@@ -1184,11 +1162,11 @@
         <thead><tr><th></th>${people.map((p) => {
           const st = res.stats[p.id];
           return `<th><button type="button" class="auto-th" data-auto-open="${escHtml(p.id)}"><b>${escHtml((state.staff.find((e) => e.id === p.id) || {}).name)} ›</b><span>${formatHoursNumber(st.hours)} h · ${st.days} ${escHtml(t('daysUnit'))}</span></button></th>`;
-        }).join('')}<th>${escHtml(t('autoMissing'))}</th></tr></thead>
+        }).join('')}<th>${escHtml(t('autoCheckCol'))}</th></tr></thead>
         <tbody>${dates.map((date) => `<tr><th>${escHtml(dayLabel(date))}</th>${people.map((p) => {
           const c = cell[date + p.id];
           return `<td class="${c ? '' : 'is-kept'}">${renderEntryHTML(c ? c.entry : entryAt(date, p.id))}</td>`;
-        }).join('')}<td class="auto-gap">${escHtml((gapDays[date] || []).join(', '))}</td></tr>`).join('')}</tbody>
+        }).join('')}<td class="auto-gap">${escHtml((byDay[date] || []).join(', '))}</td></tr>`).join('')}</tbody>
       </table>`;
   }
 
@@ -1224,6 +1202,7 @@
       $('autoUseOff').disabled = !autoCfg.keep;
     });
     $('autoUseOff').addEventListener('change', (e) => { autoCfg.useOff = e.target.checked; });
+    $('autoUsual').addEventListener('change', (e) => { autoCfg.keepUsual = e.target.checked; });
     $('autoTurns').addEventListener('change', (e) => { autoCfg.takeTurns = e.target.checked; });
     $('autoMarkOff').addEventListener('change', (e) => { autoCfg.markOff = e.target.checked; });
     $('autoPeople').addEventListener('change', (e) => {
@@ -1236,14 +1215,10 @@
       const btn = e.target.closest('button');
       if (!btn) return;
       const d = btn.dataset;
-      let focus;
       if (d.autoOpen) { openAutoPerson(d.autoOpen, 'form'); return; }
-      if (d.autoDay) { toggleIn(autoCfg.weekdays, Number(d.autoDay)); focus = `[data-auto-day="${d.autoDay}"]`; }
-      else if (d.needDay) {
-        const row = (autoCfg.needs[d.needDay] = autoCfg.needs[d.needDay] || {});
-        row[d.needPreset] = ((row[d.needPreset] || 0) + 1) % 6; // tap to count up, back to 0 after 5
-        focus = `[data-need-day="${d.needDay}"][data-need-preset="${d.needPreset}"]`;
-      } else return;
+      if (!d.autoDay) return;
+      toggleIn(autoCfg.weekdays, Number(d.autoDay));
+      const focus = `[data-auto-day="${d.autoDay}"]`;
       renderAutoForm();
       const el = $('autoForm').querySelector(focus);
       if (el) el.focus({ preventScroll: true });
@@ -1279,6 +1254,9 @@
       if (d.autoJob) {
         pushHistory();
         state.staff.find((x) => x.id === autoPersonId).role = JOBS[d.autoJob];
+        const fresh = window.TA191_AUTO_PLAN.suggest(state.staff, state.presets, state.schedules);
+        p.presetIds = fresh.people[autoPersonId].presetIds;
+        autoCfg.cover = fresh.cover;
         saveState();
         renderTable();
         focus = `[data-auto-job="${d.autoJob}"]`;

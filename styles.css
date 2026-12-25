@@ -1615,7 +1615,7 @@ input:focus, select:focus {
 }
 .auto-rest { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
 .auto-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.auto-chip, .auto-need {
+.auto-chip {
   min-height: 34px;
   padding: 4px 11px;
   border: 1px solid var(--border-strong);
@@ -1627,7 +1627,7 @@ input:focus, select:focus {
   font-weight: 600;
   cursor: pointer;
 }
-.auto-chip.on, .auto-need.on { background: var(--pine); border-color: var(--pine); color: #FFFFFF; }
+.auto-chip.on { background: var(--pine); border-color: var(--pine); color: #FFFFFF; }
 .auto-people { display: flex; flex-direction: column; gap: 6px; }
 .auto-person {
   display: flex;
@@ -1678,11 +1678,6 @@ input:focus, select:focus {
 }
 .abs-form .btn { min-height: 38px; }
 .abs-freed { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.auto-needs { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
-.auto-needs th:first-child { width: 24%; text-align: left; }
-.auto-needs th, .auto-needs td { padding: 2px; text-align: center; }
-.auto-needs tfoot td, .auto-needs tfoot th { padding-top: 6px; font-weight: 700; }
-.auto-need { width: 100%; padding: 4px 0; font-family: var(--font-mono); }
 .auto-status { margin: 0; padding: 10px 12px; border-radius: 8px; font-weight: 600; }
 .auto-status.ok { background: var(--pine-tint); color: var(--pine-dark); }
 .auto-status.warn { background: var(--pomodoro-tint); color: var(--pomodoro-dark); }
@@ -1837,7 +1832,6 @@ input:focus, select:focus {
 
   /* Dialogs */
   .auto-chip { min-height: 40px; min-width: 40px; }
-  .auto-need { min-height: 40px; }
   .auto-person-btn, .auto-th { min-height: 40px; }
   .auto-body .modal-footer { flex-wrap: wrap; }
   .modal { max-width: calc(100vw - 16px); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
