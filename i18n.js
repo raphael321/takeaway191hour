@@ -239,13 +239,12 @@ window.TA191_I18N = {
     autoTapPerson: "Tap a name for vacation, days off and shifts.",
     jobLabel: "Function",
     job_none: "Choose function",
-    job_pizza: "Pizza",
     job_counter: "Counter",
-    job_kitchen: "Kitchen",
+    job_kitchen: "Pizza / Kitchen",
     job_allround: "All-rounder",
     job_other: "Other …",
-    autoTurns: "Same function takes turns: never two off on one day",
-    autoClash: "Two people of the same function are away, unavoidable within the rules: {list}",
+    autoTurns: "Same function takes turns on days off",
+    autoClash: "Too many people of the same function are away, unavoidable within the rules: {list}",
     autoExtras: "{n} extra shifts were added so every function is covered each day."
   },
 
@@ -476,13 +475,12 @@ window.TA191_I18N = {
     autoTapPerson: "Tocca un nome per ferie, giorni liberi e turni.",
     jobLabel: "Funzione",
     job_none: "Scegli funzione",
-    job_pizza: "Pizza",
     job_counter: "Banco",
-    job_kitchen: "Cucina",
+    job_kitchen: "Pizza / Cucina",
     job_allround: "Jolly",
     job_other: "Altro …",
-    autoTurns: "Stessa funzione a turno: mai due liberi lo stesso giorno",
-    autoClash: "Due persone con la stessa funzione assenti, inevitabile con queste regole: {list}",
+    autoTurns: "Stessa funzione: giorni liberi a turno",
+    autoClash: "Troppe persone con la stessa funzione assenti, inevitabile con queste regole: {list}",
     autoExtras: "Aggiunti {n} turni extra per coprire ogni funzione ogni giorno."
   },
 
@@ -713,13 +711,12 @@ window.TA191_I18N = {
     autoTapPerson: "Namen antippen für Ferien, freie Tage und Schichten.",
     jobLabel: "Funktion",
     job_none: "Funktion wählen",
-    job_pizza: "Pizza",
     job_counter: "Theke",
-    job_kitchen: "Küche",
+    job_kitchen: "Pizza / Küche",
     job_allround: "Allrounder",
     job_other: "Andere …",
-    autoTurns: "Gleiche Funktion wechselt sich ab: nie zwei am selben Tag frei",
-    autoClash: "Zwei mit gleicher Funktion fehlen, mit diesen Regeln nicht vermeidbar: {list}",
+    autoTurns: "Gleiche Funktion wechselt sich an freien Tagen ab",
+    autoClash: "Zu viele mit gleicher Funktion fehlen, mit diesen Regeln nicht vermeidbar: {list}",
     autoExtras: "{n} zusätzliche Schichten eingeplant, damit jede Funktion täglich besetzt ist."
   }
 };

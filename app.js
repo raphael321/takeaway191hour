@@ -760,7 +760,7 @@
 
   // --- Job (function) of a person ---
   // Stored as the role text, so it is shared with everyone and shown in the table
-  const JOBS = { pizza: 'Pizza', counter: 'Counter', kitchen: 'Kitchen', allround: 'All-rounder' };
+  const JOBS = { kitchen: 'Pizza / Kitchen', counter: 'Counter', allround: 'All-rounder' };
 
   function jobOf(role) {
     const group = window.TA191_AUTO_PLAN.roleGroup(role);

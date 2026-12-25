@@ -165,5 +165,17 @@ test('a clash nobody can avoid is reported', () => {
 
 test('job groups are read from the role text', () => {
   assert.deepStrictEqual(['Pizza / Kitchen', 'Day / Counter', 'Midday / Service', 'Morning / Prep', 'All-rounder', ''].map(roleGroup),
-    ['pizza', 'counter', 'counter', 'kitchen', null, null]);
+    ['kitchen', 'counter', 'counter', 'kitchen', null, null]);
+});
+
+test('a group of four has at most two away, never more', () => {
+  const people = 'abcdef'.split('').map((id) => person(id));
+  const o = { people, groups: { kitchen: ['a', 'b', 'c', 'd'], counter: ['e', 'f'] }, allStaffIds: people.map((p) => p.id), presets: P, dates, needs: every({ d: 2, l: 2 }), getEntry: () => null, keepExisting: true, minRest: 11, seed: 6 };
+  const r = generate(o);
+  check(o, r);
+  assert.deepStrictEqual(r.clashes, []);
+  dates.forEach((d) => {
+    const on = r.assignments.filter((x) => x.date === d).map((x) => x.staffId);
+    assert.ok(on.filter((x) => 'abcd'.includes(x)).length >= 2 && on.some((x) => 'ef'.includes(x)), d);
+  });
 });

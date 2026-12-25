@@ -66,7 +66,7 @@
    *   allStaffIds: [], presets: [{ id, blocks }],
    *   dates: ['YYYY-MM-DD'], needs: { dow: { presetId: count } },
    *   getEntry(date, staffId), keepExisting, useOff (kept days off may be used),
-   *   groups { name: [staffId] } (of each group at most one person is away per day),
+   *   groups { name: [staffId] } (same job: days off are spread, normally one person away per day),
    *   prefer { date + staffId: presetId } (stay close to this plan), minRest, seed, rounds
    * }
    * Returns { assignments: [{ date, staffId, presetId }], gaps: [{ date, presetId, missing }],
@@ -151,10 +151,16 @@
       return run <= MAX_CONSECUTIVE;
     }
 
-    // Same job = take turns: per group at most one person away on a day.
+    // Same job = take turns: one person away per day. A big group has more days
+    // off than the week has days, so there the limit is the smallest possible one
+    // (4 people with 2 days off each = 8 days off in 7 days = at most 2 away).
     // People outside this plan count only on days where the schedule says something.
     const index = new Map(people.map((p, i) => [p.id, i]));
-    const groups = Object.keys(o.groups || {}).map((name) => ({ name, ids: o.groups[name] })).filter((g) => g.ids.length > 1);
+    const groups = Object.keys(o.groups || {}).map((name) => {
+      const ids = o.groups[name];
+      const daysOff = ids.reduce((sum, id) => sum + 7 - (index.has(id) ? people[index.get(id)].maxDays : 5), 0);
+      return { name, ids, limit: Math.min(ids.length - 1, Math.max(1, Math.ceil(daysOff / 7))) };
+    }).filter((g) => g.ids.length > 1);
     function awayIn(g, n, work) {
       return g.ids.filter((id) => {
         if (index.has(id)) return !work[index.get(id)].has(n);
@@ -162,7 +168,8 @@
         return !!e && e.type !== 'shift';
       });
     }
-    const excess = (n, work) => groups.reduce((sum, g) => sum + Math.max(0, awayIn(g, n, work).length - 1), 0);
+    const excess = (n, work) => groups.reduce((sum, g) => sum + Math.max(0, awayIn(g, n, work).length - g.limit), 0);
+    const crowding = (n, work) => groups.reduce((sum, g) => sum + Math.pow(awayIn(g, n, work).length, 2), 0);
 
     const totalWeight = people.reduce((s, p) => s + p.weight, 0) || 1;
 
@@ -227,7 +234,7 @@
       const balance = () => slots.forEach((_, s) => {
           if (owner[s] === -1) return;
           const day = slots[s].day;
-          const score = () => spread() + excess(day, work) * 1e4;
+          const score = () => spread() + excess(day, work) * 1e4 + crowding(day, work) * 40;
           const before = score();
           const from = take(s);
           const other = candidates(s, from)[0];
@@ -237,7 +244,7 @@
         });
       if (!o.prefer) { balance(); balance(); }
 
-      // Take turns: while two people of a group are away, bring one of them in
+      // Take turns: while too many people of a group are away, bring one of them in
       const bringIn = (i, day) => {
         const start = excess(day, work);
         if (people[i].blocked.has(day) || work[i].has(day)) return false;
@@ -272,7 +279,7 @@
       const solve = (day, allowExtra) => {
         for (const g of shuffle(groups.slice(), rnd)) {
           const away = awayIn(g, day, work);
-          if (away.length < 2) continue;
+          if (away.length <= g.limit) continue;
           for (const id of shuffle(away.filter((x) => index.has(x)), rnd)) {
             const i = index.get(id);
             if (bringIn(i, day)) return true;
@@ -329,7 +336,8 @@
       const extras = slots.length - needed.length;
       return {
         owner, slots, work, hours, gaps, shortRests, extras,
-        cost: clashes * 3e6 + gaps * 1e6 + extras * 400 + shortRests * 150 + spread()
+        cost: clashes * 3e6 + gaps * 1e6 + extras * 400 + shortRests * 150 + spread() +
+          days.reduce((sum, n) => sum + crowding(n, work), 0) * 40
       };
     }
 
@@ -343,7 +351,7 @@
     const clashes = [];
     days.forEach((n) => groups.forEach((g) => {
       const ids = awayIn(g, n, best.work);
-      if (ids.length > 1) clashes.push({ date: toDate(n), group: g.name, staffIds: ids });
+      if (ids.length > g.limit) clashes.push({ date: toDate(n), group: g.name, staffIds: ids });
     }));
 
     const gaps = {};
@@ -435,9 +443,8 @@
   /** Job group read from the role text; the first one named counts. Null = no fixed group. */
   function roleGroup(role) {
     const words = {
-      pizza: /pizz/i,
       counter: /counter|service|servizio|theke|verkauf|banco|cassa|kasse/i,
-      kitchen: /kitchen|küche|cucina|prep/i
+      kitchen: /pizz|kitchen|küche|cucina|prep/i
     };
     let best = null;
     let at = Infinity;

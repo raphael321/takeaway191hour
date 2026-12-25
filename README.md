@@ -42,7 +42,7 @@ No banco deste projeto, a regra já foi aplicada em 23/12/2026 (`supabase/migrat
 ### Escala automática (Auto-Plan)
 Escolha os dias, as pessoas e quantas são necessárias por turno e dia da semana. O app mostra uma prévia e só grava em **Übernehmen**.
 - Sempre respeita férias, doença, folgas fixas, turnos que cada um faz, máximo de dias, 50 h por semana, 6 dias seguidos e o descanso mínimo.
-- **Revezamento:** duas pessoas da mesma função (Pizza, Counter, Cozinha) nunca ficam livres no mesmo dia, se as regras permitirem. Isso vale mais do que preencher todos os turnos. A função é escolhida em **Team** ou no painel da pessoa; coringas ficam fora dessa regra.
+- **Revezamento:** pessoas da mesma função (Pizza / Cozinha ou Counter) não ficam livres no mesmo dia, se as regras permitirem. Em grupos grandes, com mais folgas do que dias na semana, vale o menor número possível (4 pessoas: no máximo 2 livres). Isso vale mais do que preencher todos os turnos. A função é escolhida em **Team** ou no painel da pessoa; coringas ficam fora dessa regra.
 - **Férias e doença:** pelo botão **Ferien** ou tocando no nome da pessoa dentro do Auto-Plan. O período entra direto na escala, mesmo passando de um mês para outro, e o app procura quem cobre os turnos que ficaram abertos.
 - Turnos que ninguém pode fazer aparecem como falta. As horas são divididas pela meta mensal de cada um ou, sem meta, pelos dias por semana.
 
