@@ -236,7 +236,17 @@ window.TA191_I18N = {
     autoInPlan: "Include in this plan",
     autoDone: "Done",
     autoUpdatePlan: "Update plan",
-    autoTapPerson: "Tap a name for vacation, days off and shifts."
+    autoTapPerson: "Tap a name for vacation, days off and shifts.",
+    jobLabel: "Function",
+    job_none: "Choose function",
+    job_pizza: "Pizza",
+    job_counter: "Counter",
+    job_kitchen: "Kitchen",
+    job_allround: "All-rounder",
+    job_other: "Other …",
+    autoTurns: "Same function takes turns: never two off on one day",
+    autoClash: "Two people of the same function are away, unavoidable within the rules: {list}",
+    autoExtras: "{n} extra shifts were added so every function is covered each day."
   },
 
   it: {
@@ -463,7 +473,17 @@ window.TA191_I18N = {
     autoInPlan: "Includi in questo piano",
     autoDone: "Fatto",
     autoUpdatePlan: "Aggiorna piano",
-    autoTapPerson: "Tocca un nome per ferie, giorni liberi e turni."
+    autoTapPerson: "Tocca un nome per ferie, giorni liberi e turni.",
+    jobLabel: "Funzione",
+    job_none: "Scegli funzione",
+    job_pizza: "Pizza",
+    job_counter: "Banco",
+    job_kitchen: "Cucina",
+    job_allround: "Jolly",
+    job_other: "Altro …",
+    autoTurns: "Stessa funzione a turno: mai due liberi lo stesso giorno",
+    autoClash: "Due persone con la stessa funzione assenti, inevitabile con queste regole: {list}",
+    autoExtras: "Aggiunti {n} turni extra per coprire ogni funzione ogni giorno."
   },
 
   de: {
@@ -690,6 +710,16 @@ window.TA191_I18N = {
     autoInPlan: "In diesem Plan einsetzen",
     autoDone: "Fertig",
     autoUpdatePlan: "Plan aktualisieren",
-    autoTapPerson: "Namen antippen für Ferien, freie Tage und Schichten."
+    autoTapPerson: "Namen antippen für Ferien, freie Tage und Schichten.",
+    jobLabel: "Funktion",
+    job_none: "Funktion wählen",
+    job_pizza: "Pizza",
+    job_counter: "Theke",
+    job_kitchen: "Küche",
+    job_allround: "Allrounder",
+    job_other: "Andere …",
+    autoTurns: "Gleiche Funktion wechselt sich ab: nie zwei am selben Tag frei",
+    autoClash: "Zwei mit gleicher Funktion fehlen, mit diesen Regeln nicht vermeidbar: {list}",
+    autoExtras: "{n} zusätzliche Schichten eingeplant, damit jede Funktion täglich besetzt ist."
   }
 };

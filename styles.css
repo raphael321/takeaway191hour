@@ -1582,6 +1582,20 @@ input:focus, select:focus {
   border-left: 4px solid var(--alpine-gold);
 }
 
+/* Job select, with a text field only for "other" */
+.role-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.role-cell select {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+
 /* ==========================================================================
    AUTOMATIC SCHEDULE
    ========================================================================== */
@@ -1833,6 +1847,9 @@ input:focus, select:focus {
   .list-row { display: flex; flex-wrap: wrap; }
   .list-row input[type="color"] { flex: none; width: 32px; height: 32px; }
   .list-row input[type="text"] { flex: 1 1 32%; width: auto; }
+  .list-row .role-cell { flex: 1 1 32%; }
+  .role-cell select { min-height: 38px; }
+  .list-row .role-cell input[type="text"] { flex: none; width: 100%; }
   .list-row input[type="number"] { flex: none; width: 88px; }
   .list-row .row-actions { margin-left: auto; gap: 0; }
 }

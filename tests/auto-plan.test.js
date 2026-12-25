@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { generate, suggest, absences, span, toNum, dowOf, weekOf } = require('../auto-plan.js');
+const { generate, suggest, absences, roleGroup, span, toNum, dowOf, weekOf } = require('../auto-plan.js');
 
 const P = [['e', '08:00', '14:00'], ['d', '08:00', '17:00'], ['m', '11:00', '20:00'], ['l', '13:00', '22:00']]
   .map(([id, a, b]) => ({ id, blocks: [[a, b]] })).concat({ id: 's', blocks: [['08:00', '13:00'], ['17:00', '22:00']] });
@@ -41,7 +41,7 @@ function check(o, r) {
     }
   });
   const missing = r.gaps.reduce((s, g) => s + g.missing, 0);
-  assert.strictEqual(r.assignments.length + missing, r.slots);
+  assert.strictEqual(r.assignments.length + missing, r.slots + r.extras);
   return missing;
 }
 
@@ -60,7 +60,7 @@ test('rules hold in many random situations', () => {
       else if (t < 0.06) entries[d + p.id] = { type: 'off', blocks: [] };
     }));
     entries['2026-12-31a'] = { type: 'shift', blocks: P[3].blocks };
-    const o = { people, allStaffIds: people.map((p) => p.id), presets: P, dates, needs: every({ e: 1, d: 1, l: 1 + (k % 2) }), getEntry: (d, id) => entries[d + id], keepExisting: k % 3 !== 0, minRest: [11, 10, 8][k % 3], seed: k + 1, rounds: 8 };
+    const o = { people, allStaffIds: people.map((p) => p.id), presets: P, dates, needs: every({ e: 1, d: 1, l: 1 + (k % 2) }), groups: k % 2 ? { x: ['a', 'b'], y: ['c', 'd', 'e'] } : {}, getEntry: (d, id) => entries[d + id], keepExisting: k % 3 !== 0, minRest: [11, 10, 8][k % 3], seed: k + 1, rounds: 8 };
     check(o, generate(o));
   }
 });
@@ -136,4 +136,34 @@ test('re-planning after an absence keeps most of the previous plan', () => {
   assert.strictEqual(check(o2, second), 0);
   const moved = second.assignments.filter((x) => prefer[x.date + x.staffId] !== x.presetId).length;
   assert.ok(moved <= 12, `moved ${moved}`);
+});
+
+test('people with the same job take turns: never two of them off on one day', () => {
+  const people = 'abcdefg'.split('').map((id) => person(id));
+  const groups = { pizza: ['a', 'b'], counter: ['c', 'd'], kitchen: ['e', 'f'] };
+  for (let seed = 1; seed <= 10; seed++) {
+    // Two on Saturday is too few for three groups: extra shifts must appear
+    const needs = { ...every({ d: 2, l: 2 }), 6: { d: 1, l: 1 } };
+    const o = { people, groups, allStaffIds: people.map((p) => p.id), presets: P, dates, needs, getEntry: () => null, keepExisting: true, minRest: 11, seed };
+    const r = generate(o);
+    assert.strictEqual(check(o, r), 0);
+    assert.deepStrictEqual(r.clashes, []);
+    assert.ok(r.extras >= 5);
+    dates.forEach((d) => Object.values(groups).forEach((ids) => {
+      assert.ok(r.assignments.some((x) => x.date === d && ids.includes(x.staffId)), d);
+    }));
+  }
+});
+
+test('a clash nobody can avoid is reported', () => {
+  const away = (d, id) => (id === 'a' ? { type: 'vacation', blocks: [] } : null);
+  const people = [person('a'), person('b')];
+  const o = { people, groups: { pizza: ['a', 'b'] }, allStaffIds: ['a', 'b'], presets: P, dates: dates.slice(3, 10), needs: every({ d: 1 }), getEntry: away, keepExisting: true, minRest: 11, seed: 1 };
+  const r = generate(o);
+  assert.strictEqual(r.clashes.length, 2); // b still gets two days off
+});
+
+test('job groups are read from the role text', () => {
+  assert.deepStrictEqual(['Pizza / Kitchen', 'Day / Counter', 'Midday / Service', 'Morning / Prep', 'All-rounder', ''].map(roleGroup),
+    ['pizza', 'counter', 'counter', 'kitchen', null, null]);
 });

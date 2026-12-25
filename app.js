@@ -758,15 +758,37 @@
     activePatternEmpId = null;
   }
 
+  // --- Job (function) of a person ---
+  // Stored as the role text, so it is shared with everyone and shown in the table
+  const JOBS = { pizza: 'Pizza', counter: 'Counter', kitchen: 'Kitchen', allround: 'All-rounder' };
+
+  function jobOf(role) {
+    const group = window.TA191_AUTO_PLAN.roleGroup(role);
+    if (group) return group;
+    if (/all-?\s?round|jolly/i.test(role || '')) return 'allround';
+    return role ? 'other' : '';
+  }
+
+  function jobOptions(selected) {
+    return ['', ...Object.keys(JOBS), 'other']
+      .map((k) => `<option value="${k}" ${k === selected ? 'selected' : ''}>${escHtml(t('job_' + (k || 'none')))}</option>`)
+      .join('');
+  }
+
   // --- Staff Modal ---
   function renderStaffModal() {
+    document.getElementById('newStaffJob').innerHTML = jobOptions('');
+    document.getElementById('newStaffRole').classList.add('hidden');
     const container = document.getElementById('staffListContainer');
     container.innerHTML = state.staff
       .map((emp, idx) => `
         <div class="list-row" data-staff-id="${escHtml(emp.id)}">
           <input type="color" class="st-color" value="${escHtml(emp.color || '#1F4E3D')}" title="Color" />
           <input type="text" class="st-name" value="${escHtml(emp.name)}" maxlength="28" />
-          <input type="text" class="st-role" value="${escHtml(emp.role || '')}" placeholder="${escHtml(t('staffRolePlaceholder'))}" maxlength="32" />
+          <div class="role-cell">
+            <select class="st-job" aria-label="${escHtml(`${emp.name}: ${t('jobLabel')}`)}">${jobOptions(jobOf(emp.role))}</select>
+            <input type="text" class="st-role ${jobOf(emp.role) === 'other' ? '' : 'hidden'}" value="${jobOf(emp.role) === 'other' ? escHtml(emp.role) : ''}" placeholder="${escHtml(t('staffRolePlaceholder'))}" maxlength="32" />
+          </div>
           <input type="number" class="st-target" value="${emp.targetHours || ''}" min="0" max="350" placeholder="h/mo" />
           <div class="row-actions">
             <button type="button" class="icon-btn-xs" data-staff-move="-1" ${idx === 0 ? 'disabled' : ''} title="${escHtml(t('moveLeft'))}">↑</button>
@@ -838,7 +860,7 @@
     if (!fresh) {
       try { saved = JSON.parse(localStorage.getItem(AUTO_KEY)); } catch (_) {}
     }
-    autoCfg = Object.assign({ weekdays: WEEK.slice(), minRest: 11, keep: true, useOff: false, markOff: true }, base, saved || {});
+    autoCfg = Object.assign({ weekdays: WEEK.slice(), minRest: 11, keep: true, useOff: false, markOff: true, takeTurns: true }, base, saved || {});
     // Staff or shifts may have changed since the choices were saved
     const valid = new Set(state.presets.map((p) => p.id));
     autoCfg.people = {};
@@ -922,6 +944,8 @@
     el('autoPersonOptions').classList.toggle('hidden', autoBackTo === 'close');
     el('autoPersonOptions').innerHTML = `
       <label class="inline-check"><input type="checkbox" id="autoPersonOn" ${p.on ? 'checked' : ''} /> <span>${escHtml(t('autoInPlan'))}</span></label>
+      <div class="auto-label">${escHtml(t('jobLabel'))}</div>
+      <div class="auto-chips">${Object.keys(JOBS).map((k) => autoChip(t('job_' + k), jobOf(emp.role) === k, `data-auto-job="${k}"`)).join('')}</div>
       <div class="auto-label">${escHtml(t('autoMaxDays'))}</div>
       <div class="auto-chips">${[1, 2, 3, 4, 5, 6].map((n) => autoChip(String(n), p.maxDays === n, `data-auto-max="${n}"`)).join('')}</div>
       <div class="auto-label">${escHtml(t('autoOffDays'))}</div>
@@ -1037,7 +1061,7 @@
         <div class="auto-person ${p.on ? '' : 'is-out'}">
           <input type="checkbox" data-auto-on="${escHtml(emp.id)}" ${p.on ? 'checked' : ''} aria-label="${escHtml(emp.name)}" />
           <button type="button" class="auto-person-btn" data-auto-open="${escHtml(emp.id)}">
-            <span><strong>${escHtml(emp.name)}</strong><small>${escHtml(autoPersonNote(p, emp.id))}</small></span><i aria-hidden="true">›</i>
+            <span><strong>${escHtml(emp.name)}</strong><small>${escHtml(`${t('job_' + (jobOf(emp.role) || 'none'))} · ${autoPersonNote(p, emp.id)}`)}</small></span><i aria-hidden="true">›</i>
           </button>
         </div>`;
     }).join('');
@@ -1060,11 +1084,21 @@
     document.getElementById('autoUseOff').checked = autoCfg.useOff;
     document.getElementById('autoUseOff').disabled = !autoCfg.keep;
     document.getElementById('autoMarkOff').checked = autoCfg.markOff;
+    document.getElementById('autoTurns').checked = autoCfg.takeTurns;
   }
 
   function toggleIn(list, value) {
     const i = list.indexOf(value);
     if (i === -1) list.push(value); else list.splice(i, 1);
+  }
+
+  function jobGroups() {
+    const groups = {};
+    state.staff.forEach((e) => {
+      const g = window.TA191_AUTO_PLAN.roleGroup(e.role);
+      if (g) (groups[g] = groups[g] || []).push(e.id);
+    });
+    return groups;
   }
 
   function runAutoPlan(stayClose) {
@@ -1099,6 +1133,7 @@
       keepExisting: autoCfg.keep,
       useOff: autoCfg.useOff,
       prefer: previous,
+      groups: autoCfg.takeTurns ? jobGroups() : {},
       minRest: autoCfg.minRest,
       seed: Math.floor(Math.random() * 1e9) + 1
     });
@@ -1135,6 +1170,10 @@
     document.getElementById('autoSummary').innerHTML = `
       <p class="auto-status ${missing ? 'warn' : 'ok'}">${escHtml(missing ? t('autoGaps', { n: missing, total: res.slots }) : t('autoComplete', { total: res.slots }))}</p>
       ${missing ? `<p class="auto-hint">${escHtml(t('autoGapsHint'))}</p>` : ''}
+      ${res.clashes.length ? `<p class="auto-status warn">${escHtml(t('autoClash', {
+        list: res.clashes.slice(0, 6).map((c) => `${t('job_' + c.group)} ${dayLabel(c.date)}`).join(', ') + (res.clashes.length > 6 ? ' …' : '')
+      }))}</p>` : ''}
+      ${res.extras ? `<p class="auto-hint">${escHtml(t('autoExtras', { n: res.extras }))}</p>` : ''}
       <p class="auto-hint">${escHtml(t('autoTapPerson'))}</p>
       ${res.shortRests ? `<p class="auto-hint">${escHtml(t('autoShortRest', { n: res.shortRests }))}</p>` : ''}`;
 
@@ -1185,6 +1224,7 @@
       $('autoUseOff').disabled = !autoCfg.keep;
     });
     $('autoUseOff').addEventListener('change', (e) => { autoCfg.useOff = e.target.checked; });
+    $('autoTurns').addEventListener('change', (e) => { autoCfg.takeTurns = e.target.checked; });
     $('autoMarkOff').addEventListener('change', (e) => { autoCfg.markOff = e.target.checked; });
     $('autoPeople').addEventListener('change', (e) => {
       const id = e.target.dataset.autoOn;
@@ -1236,7 +1276,13 @@
       const p = autoCfg.people[autoPersonId];
       if (d.absDel) { removeAbsence(autoPersonId, ...d.absDel.split('|')); return; }
       let focus;
-      if (d.autoMax) { p.maxDays = Number(d.autoMax); focus = `[data-auto-max="${d.autoMax}"]`; }
+      if (d.autoJob) {
+        pushHistory();
+        state.staff.find((x) => x.id === autoPersonId).role = JOBS[d.autoJob];
+        saveState();
+        renderTable();
+        focus = `[data-auto-job="${d.autoJob}"]`;
+      } else if (d.autoMax) { p.maxDays = Number(d.autoMax); focus = `[data-auto-max="${d.autoMax}"]`; }
       else if (d.autoOff) { toggleIn(p.offDays, Number(d.autoOff)); focus = `[data-auto-off="${d.autoOff}"]`; }
       else if (d.autoPreset) { toggleIn(p.presetIds, d.autoPreset); focus = `[data-auto-preset="${d.autoPreset}"]`; }
       else return;
@@ -2037,6 +2083,7 @@
       e.preventDefault();
       const nameInput = document.getElementById('newStaffName');
       const roleInput = document.getElementById('newStaffRole');
+      const jobInput = document.getElementById('newStaffJob');
       const targetInput = document.getElementById('newStaffTarget');
 
       const name = nameInput.value.trim();
@@ -2047,17 +2094,25 @@
       state.staff.push({
         id: 'emp_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
         name,
-        role: roleInput.value.trim(),
+        role: jobInput.value === 'other' ? roleInput.value.trim() : JOBS[jobInput.value] || '',
         targetHours: parseFloat(targetInput.value) || 0,
         color: palette[state.staff.length % palette.length]
       });
       nameInput.value = '';
       roleInput.value = '';
+      roleInput.classList.add('hidden');
+      jobInput.value = '';
       targetInput.value = '';
       saveState();
       renderStaffModal();
       renderTable();
       showToast(t('toastSaved'));
+    });
+
+    document.getElementById('newStaffJob').addEventListener('change', (e) => {
+      const text = document.getElementById('newStaffRole');
+      text.classList.toggle('hidden', e.target.value !== 'other');
+      if (e.target.value === 'other') text.focus();
     });
 
     const staffListEl = document.getElementById('staffListContainer');
@@ -2066,11 +2121,18 @@
       if (!row) return;
       const emp = state.staff.find((s) => s.id === row.dataset.staffId);
       if (!emp) return;
+      const job = row.querySelector('.st-job').value;
+      const roleText = row.querySelector('.st-role');
+      if (e.target.classList.contains('st-job')) {
+        roleText.classList.toggle('hidden', job !== 'other');
+        if (job === 'other') { roleText.focus(); return; } // saved once the text is typed
+      }
       pushHistory();
       emp.color = row.querySelector('.st-color').value;
       const newName = row.querySelector('.st-name').value.trim();
       if (newName) emp.name = newName;
-      emp.role = row.querySelector('.st-role').value.trim();
+      if (e.target === roleText) emp.role = roleText.value.trim();
+      else if (e.target.classList.contains('st-job')) emp.role = JOBS[job] || '';
       emp.targetHours = parseFloat(row.querySelector('.st-target').value) || 0;
       saveState();
       renderTable();

@@ -354,7 +354,10 @@
     <div class="modal-body">
       <form id="addStaffForm" class="inline-add-form">
         <input type="text" id="newStaffName" required maxlength="28" />
-        <input type="text" id="newStaffRole" maxlength="32" />
+        <div class="role-cell">
+          <select id="newStaffJob" aria-label="Function"></select>
+          <input type="text" id="newStaffRole" class="hidden" maxlength="32" />
+        </div>
         <input type="number" id="newStaffTarget" min="0" max="350" step="1" />
         <button type="submit" class="btn btn-primary" data-i18n="addStaffBtn">Hinzufügen</button>
       </form>
@@ -412,6 +415,7 @@
       <label class="auto-rest"><span data-i18n="autoRest">Mindestruhe zwischen zwei Tagen</span>
         <select id="autoRest"><option value="11">11 h</option><option value="10">10 h</option><option value="9">9 h</option><option value="8">8 h</option></select>
       </label>
+      <label class="inline-check"><input type="checkbox" id="autoTurns" /> <span data-i18n="autoTurns">Gleiche Funktion wechselt sich ab: nie zwei am selben Tag frei</span></label>
       <label class="inline-check"><input type="checkbox" id="autoKeep" /> <span data-i18n="autoKeep">Bestehende Einträge behalten</span></label>
       <label class="inline-check"><input type="checkbox" id="autoUseOff" /> <span data-i18n="autoUseOff">Freie Tage (X) dürfen für Lücken genutzt werden</span></label>
       <label class="inline-check"><input type="checkbox" id="autoMarkOff" /> <span data-i18n="autoMarkOff">Übrige Tage als frei markieren</span></label>

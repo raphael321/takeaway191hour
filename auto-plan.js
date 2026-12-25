@@ -66,6 +66,7 @@
    *   allStaffIds: [], presets: [{ id, blocks }],
    *   dates: ['YYYY-MM-DD'], needs: { dow: { presetId: count } },
    *   getEntry(date, staffId), keepExisting, useOff (kept days off may be used),
+   *   groups { name: [staffId] } (of each group at most one person is away per day),
    *   prefer { date + staffId: presetId } (stay close to this plan), minRest, seed, rounds
    * }
    * Returns { assignments: [{ date, staffId, presetId }], gaps: [{ date, presetId, missing }],
@@ -115,7 +116,7 @@
     });
 
     // Open slots = need minus shifts that already stand (also by people not selected)
-    const slots = [];
+    const needed = [];
     const chosen = new Set(o.people.map((p) => p.id));
     days.forEach((n) => {
       const need = (o.needs && o.needs[dowOf(n)]) || {};
@@ -125,7 +126,7 @@
           const e = o.getEntry(toDate(n), id);
           return e && e.type === 'shift' && (!chosen.has(id) || isLocked(e)) && sameBlocks(e.blocks, presets[pid].blocks);
         }).length;
-        for (let i = covered; i < need[pid]; i++) slots.push({ day: n, preset: presets[pid] });
+        for (let i = covered; i < need[pid]; i++) needed.push({ day: n, preset: presets[pid] });
       });
     });
 
@@ -150,9 +151,23 @@
       return run <= MAX_CONSECUTIVE;
     }
 
+    // Same job = take turns: per group at most one person away on a day.
+    // People outside this plan count only on days where the schedule says something.
+    const index = new Map(people.map((p, i) => [p.id, i]));
+    const groups = Object.keys(o.groups || {}).map((name) => ({ name, ids: o.groups[name] })).filter((g) => g.ids.length > 1);
+    function awayIn(g, n, work) {
+      return g.ids.filter((id) => {
+        if (index.has(id)) return !work[index.get(id)].has(n);
+        const e = o.getEntry(toDate(n), id);
+        return !!e && e.type !== 'shift';
+      });
+    }
+    const excess = (n, work) => groups.reduce((sum, g) => sum + Math.max(0, awayIn(g, n, work).length - 1), 0);
+
     const totalWeight = people.reduce((s, p) => s + p.weight, 0) || 1;
 
     function attempt() {
+      const slots = needed.slice(); // may grow by extra shifts that keep a group covered
       const work = people.map((p) => new Map(p.fixed));
       const hours = people.map((p) => p.baseHours);
       const owner = slots.map(() => -1);
@@ -209,17 +224,99 @@
       // Fairness: move shifts from the most to the least loaded
       const all = hours.reduce((a, b) => a + b, 0);
       const spread = () => people.reduce((sum, p, i) => sum + Math.pow(hours[i] - (all * p.weight) / totalWeight, 2), 0);
-      for (let pass = 0; pass < (o.prefer ? 0 : 2); pass++) {
-        slots.forEach((_, s) => {
+      const balance = () => slots.forEach((_, s) => {
           if (owner[s] === -1) return;
-          const before = spread();
+          const day = slots[s].day;
+          const score = () => spread() + excess(day, work) * 1e4;
+          const before = score();
           const from = take(s);
           const other = candidates(s, from)[0];
           if (other === undefined) { put(s, from); return; }
           put(s, other);
-          if (spread() >= before - 0.01) { take(s); put(s, from); }
+          if (score() >= before - 0.01) { take(s); put(s, from); }
         });
+      if (!o.prefer) { balance(); balance(); }
+
+      // Take turns: while two people of a group are away, bring one of them in
+      const bringIn = (i, day) => {
+        const start = excess(day, work);
+        if (people[i].blocked.has(day) || work[i].has(day)) return false;
+        for (const s of shuffle(slots.map((_, k) => k), rnd)) {
+          if (slots[s].day !== day || owner[s] === i) continue;
+          if (owner[s] === -1) {
+            if (fits(work[i], people[i], slots[s])) { put(s, i); return true; }
+            continue;
+          }
+          const q = take(s);
+          if (fits(work[i], people[i], slots[s])) {
+            put(s, i);
+            if (excess(day, work) < start) return true;
+            take(s);
+          }
+          put(s, q);
+        }
+        return false;
+      };
+      const addExtra = (i, day) => {
+        const options = Object.values(presets)
+          .map((preset) => ({ day, preset, extra: true }))
+          .filter((slot) => fits(work[i], people[i], slot))
+          .sort((a, b) => ((o.needs[dowOf(day)] || {})[b.preset.id] || 0) - ((o.needs[dowOf(day)] || {})[a.preset.id] || 0) ||
+            b.preset.hours - a.preset.hours);
+        if (!options.length) return false;
+        slots.push(options[0]);
+        owner.push(-1);
+        put(slots.length - 1, i);
+        return true;
+      };
+      const solve = (day, allowExtra) => {
+        for (const g of shuffle(groups.slice(), rnd)) {
+          const away = awayIn(g, day, work);
+          if (away.length < 2) continue;
+          for (const id of shuffle(away.filter((x) => index.has(x)), rnd)) {
+            const i = index.get(id);
+            if (bringIn(i, day)) return true;
+            // Week is full or the rest too short: move one of this person's other shifts
+            for (let q = 0; q < slots.length; q++) {
+              if (owner[q] !== i || Math.abs(slots[q].day - day) > 7) continue;
+              const other = slots[q].day;
+              const before = excess(other, work);
+              take(q);
+              for (const c of candidates(q, i)) {
+                put(q, c);
+                if (excess(other, work) <= before && bringIn(i, day)) return true;
+                take(q);
+              }
+              put(q, i);
+            }
+            if (allowExtra && addExtra(i, day)) return true;
+            if (!allowExtra) continue;
+            // Last resort: give up another shift, taking turns matters more than filling it
+            for (let q = 0; q < slots.length; q++) {
+              if (owner[q] !== i || Math.abs(slots[q].day - day) > 7) continue;
+              const other = slots[q].day;
+              const before = excess(other, work);
+              take(q);
+              if (excess(other, work) <= before && (bringIn(i, day) || addExtra(i, day))) return true;
+              put(q, i);
+            }
+          }
+        }
+        return false;
+      };
+      if (groups.length) {
+        [false, true].forEach((allowExtra) => shuffle(days.slice(), rnd).forEach((day) => {
+          for (let k = 0; k < 6 && excess(day, work) > 0; k++) if (!solve(day, allowExtra)) break;
+        }));
+        if (!o.prefer) balance();
       }
+
+      // Extra shifts whose owner moved on are not needed any more
+      for (let s = slots.length - 1; s >= needed.length; s--) {
+        if (owner[s] === -1) { slots.splice(s, 1); owner.splice(s, 1); }
+      }
+      // Shifts given up above may fit someone else
+      slots.forEach((_, s) => { if (owner[s] === -1) { const c = candidates(s); if (c.length) put(s, c[0]); } });
 
       let gaps = 0;
       owner.forEach((x) => { if (x === -1) gaps += 1; });
@@ -228,7 +325,12 @@
         const b = w.get(n + 1);
         if (b && (planned.has(n) || planned.has(n + 1)) && 24 - a.end + b.start < FULL_REST) shortRests += 1;
       }));
-      return { owner, work, hours, gaps, shortRests, cost: gaps * 1e6 + shortRests * 150 + spread() };
+      const clashes = days.reduce((sum, n) => sum + excess(n, work), 0);
+      const extras = slots.length - needed.length;
+      return {
+        owner, slots, work, hours, gaps, shortRests, extras,
+        cost: clashes * 3e6 + gaps * 1e6 + extras * 400 + shortRests * 150 + spread()
+      };
     }
 
     let best = null;
@@ -236,6 +338,13 @@
       const a = attempt();
       if (!best || a.cost < best.cost) best = a;
     }
+
+    const slots = best.slots;
+    const clashes = [];
+    days.forEach((n) => groups.forEach((g) => {
+      const ids = awayIn(g, n, best.work);
+      if (ids.length > 1) clashes.push({ date: toDate(n), group: g.name, staffIds: ids });
+    }));
 
     const gaps = {};
     best.owner.forEach((x, s) => {
@@ -255,7 +364,9 @@
         .map((x, s) => (x === -1 ? null : { date: toDate(slots[s].day), staffId: people[x].id, presetId: slots[s].preset.id }))
         .filter(Boolean),
       gaps: Object.values(gaps),
-      slots: slots.length,
+      slots: needed.length,
+      extras: best.extras,
+      clashes,
       shortRests: best.shortRests,
       stats,
       isLocked
@@ -321,6 +432,22 @@
     return { people, needs };
   }
 
+  /** Job group read from the role text; the first one named counts. Null = no fixed group. */
+  function roleGroup(role) {
+    const words = {
+      pizza: /pizz/i,
+      counter: /counter|service|servizio|theke|verkauf|banco|cassa|kasse/i,
+      kitchen: /kitchen|küche|cucina|prep/i
+    };
+    let best = null;
+    let at = Infinity;
+    Object.keys(words).forEach((k) => {
+      const i = String(role || '').search(words[k]);
+      if (i !== -1 && i < at) { at = i; best = k; }
+    });
+    return best;
+  }
+
   /** Vacation and sick periods of one person as [{ type, from, to }], oldest first. */
   function absences(schedules, staffId) {
     const list = [];
@@ -339,7 +466,7 @@
     return out.map((p) => ({ type: p.type, from: toDate(p.from), to: toDate(p.to) }));
   }
 
-  const api = { generate, suggest, absences, span, toNum, toDate, dowOf, weekOf, MAX_WEEK_HOURS, MAX_CONSECUTIVE };
+  const api = { generate, suggest, absences, roleGroup, span, toNum, toDate, dowOf, weekOf, MAX_WEEK_HOURS, MAX_CONSECUTIVE };
   root.TA191_AUTO_PLAN = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
