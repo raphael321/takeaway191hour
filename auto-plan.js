@@ -298,7 +298,13 @@
         staff.filter((e) => map[e.id] && map[e.id].type === 'shift').length >= 2);
       if (!hit) continue;
       staff.forEach((e) => {
-        const id = presetFor(hit[1][e.id]);
+        const entry = hit[1][e.id];
+        let id = presetFor(entry);
+        if (entry && (entry.type === 'vacation' || entry.type === 'sick')) {
+          // Away that week: count the shift they last did on this weekday
+          const usual = dates.find(([date, map]) => dowOf(toNum(date)) === dow && presetFor(map[e.id]));
+          id = usual && presetFor(usual[1][e.id]);
+        }
         if (id) needs[dow][id] = (needs[dow][id] || 0) + 1;
       });
     }

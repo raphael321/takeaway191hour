@@ -95,3 +95,9 @@ test('suggestions come from the existing schedule', () => {
   assert.deepStrictEqual(s.needs[1], { e: 1, l: 2 });
   assert.deepStrictEqual(s.needs[0], { l: 2 });
 });
+
+test('someone on vacation in the latest week still counts in the suggestion', () => {
+  const sh = (i) => ({ type: 'shift', blocks: P[i].blocks });
+  const month = { 4: { a: sh(0), b: sh(3), c: sh(3) }, 11: { a: { type: 'vacation' }, b: sh(3), c: sh(3) } };
+  assert.deepStrictEqual(suggest([{ id: 'a' }, { id: 'b' }, { id: 'c' }], P, { '2027-01': month }).needs[1], { e: 1, l: 2 });
+});
