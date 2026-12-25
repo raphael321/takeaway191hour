@@ -65,7 +65,8 @@
    *   people: [{ id, maxDays, offDays: [0-6], presetIds: [], target }],
    *   allStaffIds: [], presets: [{ id, blocks }],
    *   dates: ['YYYY-MM-DD'], needs: { dow: { presetId: count } },
-   *   getEntry(date, staffId), keepExisting, minRest, seed, rounds
+   *   getEntry(date, staffId), keepExisting, useOff (kept days off may be used),
+   *   prefer { date + staffId: presetId } (stay close to this plan), minRest, seed, rounds
    * }
    * Returns { assignments: [{ date, staffId, presetId }], gaps: [{ date, presetId, missing }],
    *           locked(date, staffId), stats: { staffId: { days, hours } }, shortRests }
@@ -80,7 +81,8 @@
     const planned = new Set(days);
 
     const isLocked = (entry) =>
-      !!entry && (entry.type === 'vacation' || entry.type === 'sick' || !!o.keepExisting);
+      !!entry && (entry.type === 'vacation' || entry.type === 'sick' ||
+        (!!o.keepExisting && !(entry.type === 'off' && o.useOff)));
 
     // Everything that already stands, including 2 weeks around the planned days
     const people = o.people.map((p) => {
@@ -164,12 +166,20 @@
         .sort((a, b) => a[0] - b[0])
         .map((x) => x[1]);
 
+      // Keep a previous plan as far as the rules still allow
+      if (o.prefer) {
+        slots.forEach((slot, s) => {
+          const i = people.findIndex((p, k) => o.prefer[toDate(slot.day) + p.id] === slot.preset.id && fits(work[k], p, slot));
+          if (i !== -1) put(s, i);
+        });
+      }
+
       // Hardest slots first (fewest people who could do them), otherwise random
       const order = shuffle(slots.map((_, s) => s), rnd)
         .map((s) => [people.filter((p) => p.can.has(slots[s].preset.id) && !p.blocked.has(slots[s].day)).length + rnd() * 1.5, s])
         .sort((a, b) => a[0] - b[0])
         .map((x) => x[1]);
-      order.forEach((s) => { const c = candidates(s); if (c.length) put(s, c[0]); });
+      order.forEach((s) => { if (owner[s] !== -1) return; const c = candidates(s); if (c.length) put(s, c[0]); });
 
       // Repair: free someone for a gap by handing one of their shifts to another person
       for (let pass = 0; pass < 3; pass++) {
@@ -199,7 +209,7 @@
       // Fairness: move shifts from the most to the least loaded
       const all = hours.reduce((a, b) => a + b, 0);
       const spread = () => people.reduce((sum, p, i) => sum + Math.pow(hours[i] - (all * p.weight) / totalWeight, 2), 0);
-      for (let pass = 0; pass < 2; pass++) {
+      for (let pass = 0; pass < (o.prefer ? 0 : 2); pass++) {
         slots.forEach((_, s) => {
           if (owner[s] === -1) return;
           const before = spread();
@@ -311,7 +321,25 @@
     return { people, needs };
   }
 
-  const api = { generate, suggest, span, toNum, toDate, dowOf, weekOf, MAX_WEEK_HOURS, MAX_CONSECUTIVE };
+  /** Vacation and sick periods of one person as [{ type, from, to }], oldest first. */
+  function absences(schedules, staffId) {
+    const list = [];
+    Object.keys(schedules).forEach((month) => Object.keys(schedules[month]).forEach((d) => {
+      const e = schedules[month][d][staffId];
+      if (e && (e.type === 'vacation' || e.type === 'sick')) {
+        list.push({ n: toNum(`${month}-${String(d).padStart(2, '0')}`), type: e.type });
+      }
+    }));
+    const out = [];
+    list.sort((x, y) => x.n - y.n).forEach(({ n, type }) => {
+      const last = out[out.length - 1];
+      if (last && last.type === type && last.to === n - 1) last.to = n;
+      else out.push({ type, from: n, to: n });
+    });
+    return out.map((p) => ({ type: p.type, from: toDate(p.from), to: toDate(p.to) }));
+  }
+
+  const api = { generate, suggest, absences, span, toNum, toDate, dowOf, weekOf, MAX_WEEK_HOURS, MAX_CONSECUTIVE };
   root.TA191_AUTO_PLAN = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

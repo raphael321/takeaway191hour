@@ -261,7 +261,10 @@
   }
 
   function setCellEntry(day, empId, entry) {
-    const key = getMonthKey(currentYear, currentMonth);
+    setEntryIn(getMonthKey(currentYear, currentMonth), day, empId, entry);
+  }
+
+  function setEntryIn(key, day, empId, entry) {
     if (!state.schedules[key]) state.schedules[key] = {};
     const dKey = String(day);
     if (!state.schedules[key][dKey]) state.schedules[key][dKey] = {};
@@ -817,6 +820,10 @@
   const WEEK = [1, 2, 3, 4, 5, 6, 0];
   let autoCfg = null;
   let autoPlan = null;
+  let autoStep = 'form'; // 'form' | 'result' | 'person'
+  let autoBackTo = 'form'; // where the person panel returns to; 'close' when opened from the toolbar
+  let autoPersonId = null;
+  let autoFreed = null; // shifts opened by an absence that was just entered
 
   const autoDate = (day) => `${getMonthKey(currentYear, currentMonth)}-${String(day).padStart(2, '0')}`;
   const entryAt = (date, empId) => {
@@ -831,7 +838,7 @@
     if (!fresh) {
       try { saved = JSON.parse(localStorage.getItem(AUTO_KEY)); } catch (_) {}
     }
-    autoCfg = Object.assign({ weekdays: WEEK.slice(), minRest: 11, keep: true, markOff: true }, base, saved || {});
+    autoCfg = Object.assign({ weekdays: WEEK.slice(), minRest: 11, keep: true, useOff: false, markOff: true }, base, saved || {});
     // Staff or shifts may have changed since the choices were saved
     const valid = new Set(state.presets.map((p) => p.id));
     autoCfg.people = {};
@@ -841,36 +848,179 @@
     });
   }
 
-  function openAutoModal() {
-    if (!canEdit()) return;
-    loadAutoConfig(false);
+  function setAutoRange(fromDay) {
     const last = getDaysInMonth(currentYear, currentMonth);
-    const now = new Date();
-    const isThisMonth = now.getFullYear() === currentYear && now.getMonth() === currentMonth;
     const from = document.getElementById('autoFrom');
     const to = document.getElementById('autoTo');
     from.max = to.max = last;
-    from.value = isThisMonth ? Math.min(last, now.getDate() + 1) : 1;
+    from.value = fromDay;
     to.value = last;
-    document.getElementById('autoDesc').textContent = `${t('months')[currentMonth]} ${currentYear}`;
+  }
+
+  function prepareAuto() {
+    loadAutoConfig(false);
+    autoPlan = null;
+    autoFreed = null;
+    const now = new Date();
+    const isThisMonth = now.getFullYear() === currentYear && now.getMonth() === currentMonth;
+    setAutoRange(isThisMonth ? Math.min(getDaysInMonth(currentYear, currentMonth), now.getDate() + 1) : 1);
+  }
+
+  function openAutoModal() {
+    if (!canEdit()) return;
+    prepareAuto();
     renderAutoForm();
-    showAutoStep(false);
+    showAutoStep('form');
     openModal('autoModal');
   }
 
-  function showAutoStep(result) {
-    document.getElementById('autoForm').classList.toggle('hidden', result);
-    document.getElementById('autoResult').classList.toggle('hidden', !result);
+  /** Toolbar "Vacation" button: same person panel, with a choice of person. */
+  function openAbsenceModal() {
+    if (!canEdit()) return;
+    if (!state.staff.length) { document.getElementById('btnManageStaff').click(); return; }
+    prepareAuto();
+    openAutoPerson(state.staff[0].id, 'close');
+    openModal('autoModal');
+  }
+
+  function openAutoPerson(empId, backTo) {
+    autoPersonId = empId;
+    autoBackTo = backTo;
+    autoFreed = null;
+    const el = (id) => document.getElementById(id);
+    el('absFrom').value = '';
+    el('absTo').value = '';
+    renderAutoPerson();
+    showAutoStep('person');
+  }
+
+  function showAutoStep(step) {
+    autoStep = step;
+    ['form', 'result', 'person'].forEach((x) => {
+      document.getElementById({ form: 'autoForm', result: 'autoResult', person: 'autoPerson' }[x]).classList.toggle('hidden', x !== step);
+    });
+    const month = `${t('months')[currentMonth]} ${currentYear}`;
+    const absenceOnly = step === 'person' && autoBackTo === 'close';
+    document.getElementById('autoTitle').textContent = t(absenceOnly ? 'absTitle' : 'autoTitle');
+    document.getElementById('autoDesc').textContent = absenceOnly ? '' : month;
+  }
+
+  function renderAutoPerson() {
+    const el = (id) => document.getElementById(id);
+    const emp = state.staff.find((e) => e.id === autoPersonId);
+    if (!emp) { closeModals(); return; }
+    const p = autoCfg.people[emp.id];
+    const wd = t('weekdaysShort');
+    el('absPerson').innerHTML = state.staff
+      .map((e) => `<option value="${escHtml(e.id)}" ${e.id === emp.id ? 'selected' : ''}>${escHtml(e.name)}</option>`).join('');
+    el('absList').innerHTML = currentAbsences(emp.id).map((v) => `
+      <div class="abs-row type-${v.type}"><span>${escHtml(absenceLabel(v))}</span>
+        <button type="button" class="icon-btn-xs" data-abs-del="${v.type}|${v.from}|${v.to}" aria-label="${escHtml(`${t('absRemove')}: ${absenceLabel(v)}`)}">✕</button></div>`).join('');
+    el('absFreed').classList.toggle('hidden', !autoFreed);
+    if (autoFreed) el('absFreedText').textContent = t('absFreed', { n: autoFreed.count });
+    el('absCover').classList.toggle('hidden', autoBackTo !== 'close');
+    el('autoPersonOptions').classList.toggle('hidden', autoBackTo === 'close');
+    el('autoPersonOptions').innerHTML = `
+      <label class="inline-check"><input type="checkbox" id="autoPersonOn" ${p.on ? 'checked' : ''} /> <span>${escHtml(t('autoInPlan'))}</span></label>
+      <div class="auto-label">${escHtml(t('autoMaxDays'))}</div>
+      <div class="auto-chips">${[1, 2, 3, 4, 5, 6].map((n) => autoChip(String(n), p.maxDays === n, `data-auto-max="${n}"`)).join('')}</div>
+      <div class="auto-label">${escHtml(t('autoOffDays'))}</div>
+      <div class="auto-chips">${WEEK.map((d) => autoChip(wd[d], p.offDays.includes(d), `data-auto-off="${d}"`)).join('')}</div>
+      <div class="auto-label">${escHtml(t('autoCanDo'))}</div>
+      <div class="auto-chips">${state.presets.map((x) => autoChip(x.label || formatBlocks(x.blocks), p.presetIds.includes(x.id), `data-auto-preset="${escHtml(x.id)}"`)).join('')}</div>`;
+    el('autoPersonDone').textContent = t(autoBackTo === 'result' ? 'autoUpdatePlan' : 'autoDone');
+  }
+
+  function leaveAutoPerson() {
+    if (autoBackTo === 'close') { closeModals(); return; }
+    renderAutoForm();
+    if (autoBackTo === 'result') runAutoPlan(true);
+    if (autoStep === 'person') showAutoStep('form');
+  }
+
+  /** From the toolbar panel: look for people to take over the freed shifts. */
+  function coverAbsence() {
+    const from = autoFreed.from;
+    const to = autoFreed.to;
+    const first = autoDate(1);
+    const start = from < first && to >= first ? first : from;
+    currentYear = Number(start.slice(0, 4));
+    currentMonth = Number(start.slice(5, 7)) - 1;
+    renderMonthSelectors();
+    renderTable();
+    setAutoRange(Number(start.slice(8)));
+    if (to.slice(0, 7) === start.slice(0, 7)) document.getElementById('autoTo').value = Number(to.slice(8));
+    autoCfg.keep = true;
+    autoCfg.weekdays = WEEK.slice();
+    renderAutoForm();
+    autoBackTo = 'form';
+    showAutoStep('form');
+    runAutoPlan(false);
   }
 
   const autoChip = (label, on, data, cls) =>
     `<button type="button" class="auto-chip ${cls || ''} ${on ? 'on' : ''}" aria-pressed="${on}" ${data}>${escHtml(label)}</button>`;
 
-  function autoPersonNote(p) {
+  const formatPeriod = ({ from, to }) => {
+    const f = (d) => `${Number(d.slice(8))}.${Number(d.slice(5, 7))}.`;
+    return from === to ? f(from) : `${f(from)}–${f(to)}`;
+  };
+
+  /** Absences that end in the shown month or later. */
+  function currentAbsences(empId) {
+    return window.TA191_AUTO_PLAN.absences(state.schedules, empId).filter((v) => v.to >= autoDate(1));
+  }
+
+  const absenceLabel = (v) => `${t(v.type === 'sick' ? 'statusSick' : 'statusVacation')} ${formatPeriod(v)}`;
+
+  function eachDate(from, to, fn) {
+    const A = window.TA191_AUTO_PLAN;
+    for (let n = A.toNum(from); n <= A.toNum(to); n++) fn(A.toDate(n));
+  }
+
+  /** Writes the absence straight into the schedule, across months. */
+  function addAbsence(empId, type, from, to) {
+    const A = window.TA191_AUTO_PLAN;
+    if (!from || !to || to < from || A.toNum(to) - A.toNum(from) > 120) {
+      showToast(t('absInvalid'), 5000);
+      return;
+    }
+    pushHistory();
+    let freed = 0;
+    eachDate(from, to, (date) => {
+      const old = entryAt(date, empId);
+      if (type === 'vacation' && old && old.type === 'sick') return;
+      if (old && old.type === 'shift') freed += 1;
+      setEntryIn(date.slice(0, 7), Number(date.slice(8)), empId, window.TA191_makeStatus(type));
+    });
+    saveState();
+    if (freed) {
+      autoCfg.useOff = true; // colleagues' days off may be used to cover
+      autoFreed = { from, to, count: freed };
+    }
+    renderTable();
+    renderAutoPerson();
+    showToast(t('absSaved'), 4000);
+  }
+
+  function removeAbsence(empId, type, from, to) {
+    pushHistory();
+    eachDate(from, to, (date) => {
+      const old = entryAt(date, empId);
+      if (old && old.type === type) setEntryIn(date.slice(0, 7), Number(date.slice(8)), empId, null);
+    });
+    saveState();
+    renderTable();
+    renderAutoPerson();
+    showToast(t('absRemoved'), 4000);
+  }
+
+  function autoPersonNote(p, empId) {
     const wd = t('weekdaysShort');
     const shifts = state.presets.filter((x) => p.presetIds.includes(x.id));
     return [
       t('autoMaxShort', { n: p.maxDays }),
+      currentAbsences(empId).map(absenceLabel).join(', '),
       p.offDays.length ? `${t('statusOff')}: ${WEEK.filter((d) => p.offDays.includes(d)).map((d) => wd[d]).join(', ')}` : '',
       shifts.length === state.presets.length ? t('autoAllShifts') : shifts.map((x) => x.label).join(', ') || t('autoNoShifts')
     ].filter(Boolean).join(' · ');
@@ -881,21 +1031,14 @@
     document.getElementById('autoWeekdays').innerHTML = WEEK
       .map((d) => autoChip(wd[d], autoCfg.weekdays.includes(d), `data-auto-day="${d}"`)).join('');
 
-    const openIds = new Set([...document.querySelectorAll('#autoPeople details[open]')].map((d) => d.dataset.autoPerson));
     document.getElementById('autoPeople').innerHTML = state.staff.map((emp) => {
       const p = autoCfg.people[emp.id];
       return `
         <div class="auto-person ${p.on ? '' : 'is-out'}">
           <input type="checkbox" data-auto-on="${escHtml(emp.id)}" ${p.on ? 'checked' : ''} aria-label="${escHtml(emp.name)}" />
-          <details data-auto-person="${escHtml(emp.id)}" ${openIds.has(emp.id) ? 'open' : ''}>
-            <summary><strong>${escHtml(emp.name)}</strong><span>${escHtml(autoPersonNote(p))}</span></summary>
-            <div class="auto-label">${escHtml(t('autoMaxDays'))}</div>
-            <div class="auto-chips">${[1, 2, 3, 4, 5, 6].map((n) => autoChip(String(n), p.maxDays === n, `data-auto-max="${n}"`)).join('')}</div>
-            <div class="auto-label">${escHtml(t('autoOffDays'))}</div>
-            <div class="auto-chips">${WEEK.map((d) => autoChip(wd[d], p.offDays.includes(d), `data-auto-off="${d}"`)).join('')}</div>
-            <div class="auto-label">${escHtml(t('autoCanDo'))}</div>
-            <div class="auto-chips">${state.presets.map((x) => autoChip(x.label || formatBlocks(x.blocks), p.presetIds.includes(x.id), `data-auto-preset="${escHtml(x.id)}"`)).join('')}</div>
-          </details>
+          <button type="button" class="auto-person-btn" data-auto-open="${escHtml(emp.id)}">
+            <span><strong>${escHtml(emp.name)}</strong><small>${escHtml(autoPersonNote(p, emp.id))}</small></span><i aria-hidden="true">›</i>
+          </button>
         </div>`;
     }).join('');
 
@@ -914,6 +1057,8 @@
 
     document.getElementById('autoRest').value = String(autoCfg.minRest);
     document.getElementById('autoKeep').checked = autoCfg.keep;
+    document.getElementById('autoUseOff').checked = autoCfg.useOff;
+    document.getElementById('autoUseOff').disabled = !autoCfg.keep;
     document.getElementById('autoMarkOff').checked = autoCfg.markOff;
   }
 
@@ -922,7 +1067,8 @@
     if (i === -1) list.push(value); else list.splice(i, 1);
   }
 
-  function runAutoPlan() {
+  function runAutoPlan(stayClose) {
+    const previous = stayClose && autoPlan ? autoPlan.assigned : null;
     const last = getDaysInMonth(currentYear, currentMonth);
     const from = Math.max(1, parseInt(document.getElementById('autoFrom').value, 10) || 1);
     const to = Math.min(last, parseInt(document.getElementById('autoTo').value, 10) || last);
@@ -951,6 +1097,8 @@
       needs: autoCfg.needs,
       getEntry: entryAt,
       keepExisting: autoCfg.keep,
+      useOff: autoCfg.useOff,
+      prefer: previous,
       minRest: autoCfg.minRest,
       seed: Math.floor(Math.random() * 1e9) + 1
     });
@@ -967,9 +1115,9 @@
         : autoCfg.markOff ? window.TA191_makeStatus('off') : null;
       if (entry || before) changes.push({ date, staffId: p.id, entry, before: JSON.stringify(before) });
     }));
-    autoPlan = { month: getMonthKey(currentYear, currentMonth), dates, people, res, changes };
+    autoPlan = { month: getMonthKey(currentYear, currentMonth), dates, people, res, changes, assigned };
     renderAutoResult();
-    showAutoStep(true);
+    showAutoStep('result');
     document.getElementById('autoResult').scrollTop = 0;
   }
 
@@ -987,6 +1135,7 @@
     document.getElementById('autoSummary').innerHTML = `
       <p class="auto-status ${missing ? 'warn' : 'ok'}">${escHtml(missing ? t('autoGaps', { n: missing, total: res.slots }) : t('autoComplete', { total: res.slots }))}</p>
       ${missing ? `<p class="auto-hint">${escHtml(t('autoGapsHint'))}</p>` : ''}
+      <p class="auto-hint">${escHtml(t('autoTapPerson'))}</p>
       ${res.shortRests ? `<p class="auto-hint">${escHtml(t('autoShortRest', { n: res.shortRests }))}</p>` : ''}`;
 
     const cell = {};
@@ -995,7 +1144,7 @@
       <table class="auto-table">
         <thead><tr><th></th>${people.map((p) => {
           const st = res.stats[p.id];
-          return `<th>${escHtml(state.staff.find((e) => e.id === p.id).name)}<span>${formatHoursNumber(st.hours)} h · ${st.days} ${escHtml(t('daysUnit'))}</span></th>`;
+          return `<th><button type="button" class="auto-th" data-auto-open="${escHtml(p.id)}"><b>${escHtml((state.staff.find((e) => e.id === p.id) || {}).name)} ›</b><span>${formatHoursNumber(st.hours)} h · ${st.days} ${escHtml(t('daysUnit'))}</span></button></th>`;
         }).join('')}<th>${escHtml(t('autoMissing'))}</th></tr></thead>
         <tbody>${dates.map((date) => `<tr><th>${escHtml(dayLabel(date))}</th>${people.map((p) => {
           const c = cell[date + p.id];
@@ -1024,13 +1173,18 @@
   function bindAutoEvents() {
     const $ = (id) => document.getElementById(id);
     $('btnAutoPlan').addEventListener('click', openAutoModal);
+    $('btnAbsence').addEventListener('click', openAbsenceModal);
     $('autoReset').addEventListener('click', () => { loadAutoConfig(true); renderAutoForm(); });
-    $('autoBack').addEventListener('click', () => showAutoStep(false));
-    $('autoAgain').addEventListener('click', runAutoPlan);
+    $('autoBack').addEventListener('click', () => showAutoStep('form'));
+    $('autoAgain').addEventListener('click', () => runAutoPlan(false));
     $('autoApply').addEventListener('click', applyAutoPlan);
-    $('autoForm').addEventListener('submit', (e) => { e.preventDefault(); runAutoPlan(); });
+    $('autoForm').addEventListener('submit', (e) => { e.preventDefault(); runAutoPlan(false); });
     $('autoRest').addEventListener('change', (e) => { autoCfg.minRest = Number(e.target.value); });
-    $('autoKeep').addEventListener('change', (e) => { autoCfg.keep = e.target.checked; });
+    $('autoKeep').addEventListener('change', (e) => {
+      autoCfg.keep = e.target.checked;
+      $('autoUseOff').disabled = !autoCfg.keep;
+    });
+    $('autoUseOff').addEventListener('change', (e) => { autoCfg.useOff = e.target.checked; });
     $('autoMarkOff').addEventListener('change', (e) => { autoCfg.markOff = e.target.checked; });
     $('autoPeople').addEventListener('change', (e) => {
       const id = e.target.dataset.autoOn;
@@ -1042,24 +1196,52 @@
       const btn = e.target.closest('button');
       if (!btn) return;
       const d = btn.dataset;
-      const box = btn.closest('[data-auto-person]');
-      const p = box && autoCfg.people[box.dataset.autoPerson];
       let focus;
+      if (d.autoOpen) { openAutoPerson(d.autoOpen, 'form'); return; }
       if (d.autoDay) { toggleIn(autoCfg.weekdays, Number(d.autoDay)); focus = `[data-auto-day="${d.autoDay}"]`; }
       else if (d.needDay) {
         const row = (autoCfg.needs[d.needDay] = autoCfg.needs[d.needDay] || {});
         row[d.needPreset] = ((row[d.needPreset] || 0) + 1) % 6; // tap to count up, back to 0 after 5
         focus = `[data-need-day="${d.needDay}"][data-need-preset="${d.needPreset}"]`;
-      } else if (p && d.autoMax) p.maxDays = Number(d.autoMax);
-      else if (p && d.autoOff) toggleIn(p.offDays, Number(d.autoOff));
-      else if (p && d.autoPreset) toggleIn(p.presetIds, d.autoPreset);
-      else return;
-      if (p) {
-        const [attr, val] = Object.entries({ max: d.autoMax, off: d.autoOff, preset: d.autoPreset }).find((x) => x[1]);
-        focus = `[data-auto-person="${box.dataset.autoPerson}"] [data-auto-${attr}="${val}"]`;
-      }
+      } else return;
       renderAutoForm();
       const el = $('autoForm').querySelector(focus);
+      if (el) el.focus({ preventScroll: true });
+    });
+    $('autoResult').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-auto-open]');
+      if (btn) openAutoPerson(btn.dataset.autoOpen, 'result');
+    });
+
+    // Person panel
+    $('absPerson').addEventListener('change', (e) => openAutoPerson(e.target.value, autoBackTo));
+    $('absFrom').addEventListener('change', () => {
+      // The end follows the start, so a period needs fewer taps
+      $('absTo').min = $('absFrom').value;
+      if (!$('absTo').value || $('absTo').value < $('absFrom').value) $('absTo').value = $('absFrom').value;
+    });
+    $('absForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      addAbsence(autoPersonId, $('absType').value, $('absFrom').value, $('absTo').value);
+    });
+    $('absCover').addEventListener('click', coverAbsence);
+    $('autoPersonDone').addEventListener('click', leaveAutoPerson);
+    $('autoPerson').addEventListener('change', (e) => {
+      if (e.target.id === 'autoPersonOn') autoCfg.people[autoPersonId].on = e.target.checked;
+    });
+    $('autoPerson').addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const d = btn.dataset;
+      const p = autoCfg.people[autoPersonId];
+      if (d.absDel) { removeAbsence(autoPersonId, ...d.absDel.split('|')); return; }
+      let focus;
+      if (d.autoMax) { p.maxDays = Number(d.autoMax); focus = `[data-auto-max="${d.autoMax}"]`; }
+      else if (d.autoOff) { toggleIn(p.offDays, Number(d.autoOff)); focus = `[data-auto-off="${d.autoOff}"]`; }
+      else if (d.autoPreset) { toggleIn(p.presetIds, d.autoPreset); focus = `[data-auto-preset="${d.autoPreset}"]`; }
+      else return;
+      renderAutoPerson();
+      const el = $('autoPerson').querySelector(focus);
       if (el) el.focus({ preventScroll: true });
     });
   }

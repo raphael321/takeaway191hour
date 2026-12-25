@@ -163,6 +163,10 @@
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M8 3l1.6 4.4L14 9l-4.4 1.6L8 15l-1.6-4.4L2 9l4.4-1.6L8 3zM15.5 12l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg>
           <span data-i18n="autoPlan">Auto-Plan</span>
         </button>
+        <button id="btnAbsence" type="button" class="btn btn-soft">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="3.2"/><path stroke-linecap="round" d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M15.3 4.7L14 6M6 14l-1.3 1.3"/></svg>
+          <span data-i18n="statusVacation">Ferien</span>
+        </button>
         <button id="btnManageStaff" type="button" class="btn btn-soft">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7a3 3 0 11-6 0 3 3 0 016 0zM4 16a5 5 0 0112 0"/></svg>
           <span data-i18n="manageStaff">Team</span>
@@ -384,7 +388,7 @@
   <div id="autoModal" class="modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="autoTitle">
     <div class="modal-header">
       <div>
-        <h2 id="autoTitle" data-i18n="autoTitle">Dienstplan automatisch erstellen</h2>
+        <h2 id="autoTitle">Dienstplan automatisch erstellen</h2>
         <p id="autoDesc"></p>
       </div>
       <button type="button" class="icon-btn modal-close" data-close-modal>✕</button>
@@ -409,6 +413,7 @@
         <select id="autoRest"><option value="11">11 h</option><option value="10">10 h</option><option value="9">9 h</option><option value="8">8 h</option></select>
       </label>
       <label class="inline-check"><input type="checkbox" id="autoKeep" /> <span data-i18n="autoKeep">Bestehende Einträge behalten</span></label>
+      <label class="inline-check"><input type="checkbox" id="autoUseOff" /> <span data-i18n="autoUseOff">Freie Tage (X) dürfen für Lücken genutzt werden</span></label>
       <label class="inline-check"><input type="checkbox" id="autoMarkOff" /> <span data-i18n="autoMarkOff">Übrige Tage als frei markieren</span></label>
       <p class="auto-hint" data-i18n="autoRulesHint"></p>
 
@@ -417,6 +422,26 @@
         <button type="submit" class="btn btn-primary" data-i18n="autoPreview">Vorschau</button>
       </div>
     </form>
+    <!-- One person: absences and planning options (also opened by the toolbar button) -->
+    <div id="autoPerson" class="modal-body auto-body hidden">
+      <label class="field-group"><span data-i18n="absPerson">Person</span><select id="absPerson"></select></label>
+      <div class="settings-section-title" data-i18n="absSection">Ferien und Krankheit</div>
+      <div id="absList"></div>
+      <form id="absForm" class="abs-form">
+        <label><span data-i18n="absType">Art</span>
+          <select id="absType"><option value="vacation" data-i18n="statusVacation">Ferien</option><option value="sick" data-i18n="statusSick">Krank</option></select></label>
+        <label><span data-i18n="absFrom">Erster Tag</span><input type="date" id="absFrom" required /></label>
+        <label><span data-i18n="absTo">Letzter Tag</span><input type="date" id="absTo" required /></label>
+        <button type="submit" class="btn btn-primary" data-i18n="absAdd">Eintragen</button>
+      </form>
+      <p class="auto-hint" data-i18n="absHint"></p>
+      <div id="absFreed" class="auto-status warn abs-freed hidden" role="status">
+        <span id="absFreedText"></span>
+        <button type="button" id="absCover" class="btn btn-primary btn-sm" data-i18n="absCover">Ersatz suchen</button>
+      </div>
+      <div id="autoPersonOptions"></div>
+      <div class="modal-footer"><button type="button" id="autoPersonDone" class="btn btn-primary"></button></div>
+    </div>
     <div id="autoResult" class="modal-body auto-body hidden">
       <div id="autoSummary" role="status"></div>
       <div id="autoTable" class="auto-table-wrap"></div>

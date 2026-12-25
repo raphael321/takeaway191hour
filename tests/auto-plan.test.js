@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { generate, suggest, span, toNum, dowOf, weekOf } = require('../auto-plan.js');
+const { generate, suggest, absences, span, toNum, dowOf, weekOf } = require('../auto-plan.js');
 
 const P = [['e', '08:00', '14:00'], ['d', '08:00', '17:00'], ['m', '11:00', '20:00'], ['l', '13:00', '22:00']]
   .map(([id, a, b]) => ({ id, blocks: [[a, b]] })).concat({ id: 's', blocks: [['08:00', '13:00'], ['17:00', '22:00']] });
@@ -100,4 +100,40 @@ test('someone on vacation in the latest week still counts in the suggestion', ()
   const sh = (i) => ({ type: 'shift', blocks: P[i].blocks });
   const month = { 4: { a: sh(0), b: sh(3), c: sh(3) }, 11: { a: { type: 'vacation' }, b: sh(3), c: sh(3) } };
   assert.deepStrictEqual(suggest([{ id: 'a' }, { id: 'b' }, { id: 'c' }], P, { '2027-01': month }).needs[1], { e: 1, l: 2 });
+});
+
+test('covers someone going on vacation in a finished schedule, moving nobody else', () => {
+  const people = 'abcd'.split('').map((id) => person(id));
+  const base = { people, allStaffIds: 'abcd'.split(''), presets: P, dates, needs: every({ d: 2 }), getEntry: () => null, keepExisting: true, minRest: 11, seed: 2 };
+  const plan = {};
+  dates.forEach((d) => people.forEach((p) => { plan[d + p.id] = { type: 'off', blocks: [] }; }));
+  generate(base).assignments.forEach((a) => { plan[a.date + a.staffId] = { type: 'shift', blocks: P[1].blocks }; });
+  let freed = 0;
+  dates.slice(10, 17).forEach((d) => { if (plan[d + 'a'].type === 'shift') freed += 1; plan[d + 'a'] = { type: 'vacation', blocks: [] }; });
+  const o = { ...base, getEntry: (d, id) => plan[d + id] };
+  assert.strictEqual(generate(o).assignments.length, 0);
+  const r = generate({ ...o, useOff: true });
+  check(o, r);
+  assert.ok(freed > 0);
+  assert.ok(r.assignments.length > 0 && r.assignments.every((a) => a.staffId !== 'a' && plan[a.date + a.staffId].type === 'off'));
+});
+
+test('absence periods are joined across months', () => {
+  const v = { type: 'vacation' };
+  assert.deepStrictEqual(absences({ '2027-02': { 1: { a: v }, 2: { a: { type: 'sick' } } }, '2027-01': { 30: { a: v }, 31: { a: v } } }, 'a'),
+    [{ type: 'vacation', from: '2027-01-30', to: '2027-02-01' }, { type: 'sick', from: '2027-02-02', to: '2027-02-02' }]);
+});
+
+test('re-planning after an absence keeps most of the previous plan', () => {
+  const people = 'abcdefg'.split('').map((id) => person(id));
+  const o = { people, allStaffIds: people.map((p) => p.id), presets: P, dates, needs: every({ d: 1, l: 2 }), getEntry: () => null, keepExisting: true, minRest: 11, seed: 4 };
+  const prefer = {};
+  const first = generate(o);
+  first.assignments.forEach((x) => { prefer[x.date + x.staffId] = x.presetId; });
+  const away = new Set(dates.slice(9, 16));
+  const o2 = { ...o, prefer, seed: 99, getEntry: (d, id) => (id === 'a' && away.has(d) ? { type: 'vacation', blocks: [] } : null) };
+  const second = generate(o2);
+  assert.strictEqual(check(o2, second), 0);
+  const moved = second.assignments.filter((x) => prefer[x.date + x.staffId] !== x.presetId).length;
+  assert.ok(moved <= 12, `moved ${moved}`);
 });

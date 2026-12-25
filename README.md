@@ -42,6 +42,7 @@ No banco deste projeto, a regra já foi aplicada em 23/12/2026 (`supabase/migrat
 ### Escala automática (Auto-Plan)
 Escolha os dias, as pessoas e quantas são necessárias por turno e dia da semana. O app mostra uma prévia e só grava em **Übernehmen**.
 - Sempre respeita férias, doença, folgas fixas, turnos que cada um faz, máximo de dias, 50 h por semana, 6 dias seguidos e o descanso mínimo.
+- **Férias e doença:** pelo botão **Ferien** ou tocando no nome da pessoa dentro do Auto-Plan. O período entra direto na escala, mesmo passando de um mês para outro, e o app procura quem cobre os turnos que ficaram abertos.
 - Turnos que ninguém pode fazer aparecem como falta. As horas são divididas pela meta mensal de cada um ou, sem meta, pelos dias por semana.
 
 ### Testes
