@@ -812,6 +812,258 @@
     openModal('patternModal');
   }
 
+  // --- Automatic Schedule Modal ---
+  const AUTO_KEY = 'ta191_autoplan_v1'; // last choices on this device (ids only, no names)
+  const WEEK = [1, 2, 3, 4, 5, 6, 0];
+  let autoCfg = null;
+  let autoPlan = null;
+
+  const autoDate = (day) => `${getMonthKey(currentYear, currentMonth)}-${String(day).padStart(2, '0')}`;
+  const entryAt = (date, empId) => {
+    const month = state.schedules[date.slice(0, 7)];
+    const day = month && month[String(Number(date.slice(8)))];
+    return (day && day[empId]) || null;
+  };
+
+  function loadAutoConfig(fresh) {
+    const base = window.TA191_AUTO_PLAN.suggest(state.staff, state.presets, state.schedules);
+    let saved = null;
+    if (!fresh) {
+      try { saved = JSON.parse(localStorage.getItem(AUTO_KEY)); } catch (_) {}
+    }
+    autoCfg = Object.assign({ weekdays: WEEK.slice(), minRest: 11, keep: true, markOff: true }, base, saved || {});
+    // Staff or shifts may have changed since the choices were saved
+    const valid = new Set(state.presets.map((p) => p.id));
+    autoCfg.people = {};
+    state.staff.forEach((e) => {
+      const p = (saved && saved.people && saved.people[e.id]) || base.people[e.id];
+      autoCfg.people[e.id] = Object.assign({}, p, { presetIds: p.presetIds.filter((id) => valid.has(id)) });
+    });
+  }
+
+  function openAutoModal() {
+    if (!canEdit()) return;
+    loadAutoConfig(false);
+    const last = getDaysInMonth(currentYear, currentMonth);
+    const now = new Date();
+    const isThisMonth = now.getFullYear() === currentYear && now.getMonth() === currentMonth;
+    const from = document.getElementById('autoFrom');
+    const to = document.getElementById('autoTo');
+    from.max = to.max = last;
+    from.value = isThisMonth ? Math.min(last, now.getDate() + 1) : 1;
+    to.value = last;
+    document.getElementById('autoDesc').textContent = `${t('months')[currentMonth]} ${currentYear}`;
+    renderAutoForm();
+    showAutoStep(false);
+    openModal('autoModal');
+  }
+
+  function showAutoStep(result) {
+    document.getElementById('autoForm').classList.toggle('hidden', result);
+    document.getElementById('autoResult').classList.toggle('hidden', !result);
+  }
+
+  const autoChip = (label, on, data, cls) =>
+    `<button type="button" class="auto-chip ${cls || ''} ${on ? 'on' : ''}" aria-pressed="${on}" ${data}>${escHtml(label)}</button>`;
+
+  function autoPersonNote(p) {
+    const wd = t('weekdaysShort');
+    const shifts = state.presets.filter((x) => p.presetIds.includes(x.id));
+    return [
+      t('autoMaxShort', { n: p.maxDays }),
+      p.offDays.length ? `${t('statusOff')}: ${WEEK.filter((d) => p.offDays.includes(d)).map((d) => wd[d]).join(', ')}` : '',
+      shifts.length === state.presets.length ? t('autoAllShifts') : shifts.map((x) => x.label).join(', ') || t('autoNoShifts')
+    ].filter(Boolean).join(' · ');
+  }
+
+  function renderAutoForm() {
+    const wd = t('weekdaysShort');
+    document.getElementById('autoWeekdays').innerHTML = WEEK
+      .map((d) => autoChip(wd[d], autoCfg.weekdays.includes(d), `data-auto-day="${d}"`)).join('');
+
+    const openIds = new Set([...document.querySelectorAll('#autoPeople details[open]')].map((d) => d.dataset.autoPerson));
+    document.getElementById('autoPeople').innerHTML = state.staff.map((emp) => {
+      const p = autoCfg.people[emp.id];
+      return `
+        <div class="auto-person ${p.on ? '' : 'is-out'}">
+          <input type="checkbox" data-auto-on="${escHtml(emp.id)}" ${p.on ? 'checked' : ''} aria-label="${escHtml(emp.name)}" />
+          <details data-auto-person="${escHtml(emp.id)}" ${openIds.has(emp.id) ? 'open' : ''}>
+            <summary><strong>${escHtml(emp.name)}</strong><span>${escHtml(autoPersonNote(p))}</span></summary>
+            <div class="auto-label">${escHtml(t('autoMaxDays'))}</div>
+            <div class="auto-chips">${[1, 2, 3, 4, 5, 6].map((n) => autoChip(String(n), p.maxDays === n, `data-auto-max="${n}"`)).join('')}</div>
+            <div class="auto-label">${escHtml(t('autoOffDays'))}</div>
+            <div class="auto-chips">${WEEK.map((d) => autoChip(wd[d], p.offDays.includes(d), `data-auto-off="${d}"`)).join('')}</div>
+            <div class="auto-label">${escHtml(t('autoCanDo'))}</div>
+            <div class="auto-chips">${state.presets.map((x) => autoChip(x.label || formatBlocks(x.blocks), p.presetIds.includes(x.id), `data-auto-preset="${escHtml(x.id)}"`)).join('')}</div>
+          </details>
+        </div>`;
+    }).join('');
+
+    const need = (d, id) => (autoCfg.needs[d] && autoCfg.needs[d][id]) || 0;
+    document.getElementById('autoNeeds').innerHTML = `
+      <table class="auto-needs">
+        <thead><tr><th></th>${WEEK.map((d) => `<th>${escHtml(wd[d])}</th>`).join('')}</tr></thead>
+        <tbody>${state.presets.map((p) => {
+          const label = p.label || formatBlocks(p.blocks);
+          return `<tr><th>${escHtml(label)}</th>${WEEK.map((d) => `
+            <td><button type="button" class="auto-need ${need(d, p.id) ? 'on' : ''}" data-need-day="${d}" data-need-preset="${escHtml(p.id)}"
+              aria-label="${escHtml(`${label} ${wd[d]}: ${need(d, p.id)}`)}">${need(d, p.id)}</button></td>`).join('')}</tr>`;
+        }).join('')}</tbody>
+        <tfoot><tr><th>${escHtml(t('autoTotal'))}</th>${WEEK.map((d) => `<td>${state.presets.reduce((n, p) => n + need(d, p.id), 0)}</td>`).join('')}</tr></tfoot>
+      </table>`;
+
+    document.getElementById('autoRest').value = String(autoCfg.minRest);
+    document.getElementById('autoKeep').checked = autoCfg.keep;
+    document.getElementById('autoMarkOff').checked = autoCfg.markOff;
+  }
+
+  function toggleIn(list, value) {
+    const i = list.indexOf(value);
+    if (i === -1) list.push(value); else list.splice(i, 1);
+  }
+
+  function runAutoPlan() {
+    const last = getDaysInMonth(currentYear, currentMonth);
+    const from = Math.max(1, parseInt(document.getElementById('autoFrom').value, 10) || 1);
+    const to = Math.min(last, parseInt(document.getElementById('autoTo').value, 10) || last);
+    const dates = [];
+    for (let d = from; d <= to; d++) {
+      if (autoCfg.weekdays.includes(new Date(currentYear, currentMonth, d).getDay())) dates.push(autoDate(d));
+    }
+    const people = state.staff
+      .filter((e) => autoCfg.people[e.id] && autoCfg.people[e.id].on)
+      .map((e) => Object.assign({ id: e.id, target: e.targetHours }, autoCfg.people[e.id]));
+    const needed = dates.some((d) => {
+      const n = autoCfg.needs[new Date(d + 'T12:00:00').getDay()] || {};
+      return state.presets.some((p) => n[p.id] > 0);
+    });
+    if (!dates.length || !people.length || !needed) {
+      showToast(t('autoNothing'), 5000);
+      return;
+    }
+    try { localStorage.setItem(AUTO_KEY, JSON.stringify(autoCfg)); } catch (_) {}
+
+    const res = window.TA191_AUTO_PLAN.generate({
+      people,
+      allStaffIds: state.staff.map((e) => e.id),
+      presets: state.presets,
+      dates,
+      needs: autoCfg.needs,
+      getEntry: entryAt,
+      keepExisting: autoCfg.keep,
+      minRest: autoCfg.minRest,
+      seed: Math.floor(Math.random() * 1e9) + 1
+    });
+
+    const assigned = {};
+    res.assignments.forEach((a) => { assigned[a.date + a.staffId] = a.presetId; });
+    const changes = [];
+    dates.forEach((date) => people.forEach((p) => {
+      const before = entryAt(date, p.id);
+      if (res.isLocked(before)) return;
+      const presetId = assigned[date + p.id];
+      const entry = presetId
+        ? buildStampEntry({ kind: 'preset', presetId })
+        : autoCfg.markOff ? window.TA191_makeStatus('off') : null;
+      if (entry || before) changes.push({ date, staffId: p.id, entry, before: JSON.stringify(before) });
+    }));
+    autoPlan = { month: getMonthKey(currentYear, currentMonth), dates, people, res, changes };
+    renderAutoResult();
+    showAutoStep(true);
+    document.getElementById('autoResult').scrollTop = 0;
+  }
+
+  function renderAutoResult() {
+    const { dates, people, res, changes } = autoPlan;
+    const wd = t('weekdaysShort');
+    const nameOf = (id) => (state.presets.find((p) => p.id === id) || {}).label || '?';
+    const dayLabel = (date) => `${wd[new Date(date + 'T12:00:00').getDay()]} ${Number(date.slice(8))}.`;
+    const missing = res.gaps.reduce((n, g) => n + g.missing, 0);
+    const gapDays = {};
+    res.gaps.forEach((g) => {
+      (gapDays[g.date] = gapDays[g.date] || []).push(`${g.missing > 1 ? g.missing + '× ' : ''}${nameOf(g.presetId)}`);
+    });
+
+    document.getElementById('autoSummary').innerHTML = `
+      <p class="auto-status ${missing ? 'warn' : 'ok'}">${escHtml(missing ? t('autoGaps', { n: missing, total: res.slots }) : t('autoComplete', { total: res.slots }))}</p>
+      ${missing ? `<p class="auto-hint">${escHtml(t('autoGapsHint'))}</p>` : ''}
+      ${res.shortRests ? `<p class="auto-hint">${escHtml(t('autoShortRest', { n: res.shortRests }))}</p>` : ''}`;
+
+    const cell = {};
+    changes.forEach((c) => { cell[c.date + c.staffId] = c; });
+    document.getElementById('autoTable').innerHTML = `
+      <table class="auto-table">
+        <thead><tr><th></th>${people.map((p) => {
+          const st = res.stats[p.id];
+          return `<th>${escHtml(state.staff.find((e) => e.id === p.id).name)}<span>${formatHoursNumber(st.hours)} h · ${st.days} ${escHtml(t('daysUnit'))}</span></th>`;
+        }).join('')}<th>${escHtml(t('autoMissing'))}</th></tr></thead>
+        <tbody>${dates.map((date) => `<tr><th>${escHtml(dayLabel(date))}</th>${people.map((p) => {
+          const c = cell[date + p.id];
+          return `<td class="${c ? '' : 'is-kept'}">${renderEntryHTML(c ? c.entry : entryAt(date, p.id))}</td>`;
+        }).join('')}<td class="auto-gap">${escHtml((gapDays[date] || []).join(', '))}</td></tr>`).join('')}</tbody>
+      </table>`;
+  }
+
+  function applyAutoPlan() {
+    if (!autoPlan || !canEdit() || autoPlan.month !== getMonthKey(currentYear, currentMonth)) return;
+    const staffIds = new Set(state.staff.map((e) => e.id));
+    pushHistory();
+    let skipped = 0;
+    autoPlan.changes.forEach((c) => {
+      // A colleague may have changed the cell while the preview was open
+      if (!staffIds.has(c.staffId) || JSON.stringify(entryAt(c.date, c.staffId)) !== c.before) { skipped += 1; return; }
+      setCellEntry(Number(c.date.slice(8)), c.staffId, c.entry);
+    });
+    autoPlan = null;
+    saveState();
+    closeModals();
+    renderTable();
+    showToast(t(skipped ? 'autoAppliedSkipped' : 'autoApplied', { n: skipped }), 6000);
+  }
+
+  function bindAutoEvents() {
+    const $ = (id) => document.getElementById(id);
+    $('btnAutoPlan').addEventListener('click', openAutoModal);
+    $('autoReset').addEventListener('click', () => { loadAutoConfig(true); renderAutoForm(); });
+    $('autoBack').addEventListener('click', () => showAutoStep(false));
+    $('autoAgain').addEventListener('click', runAutoPlan);
+    $('autoApply').addEventListener('click', applyAutoPlan);
+    $('autoForm').addEventListener('submit', (e) => { e.preventDefault(); runAutoPlan(); });
+    $('autoRest').addEventListener('change', (e) => { autoCfg.minRest = Number(e.target.value); });
+    $('autoKeep').addEventListener('change', (e) => { autoCfg.keep = e.target.checked; });
+    $('autoMarkOff').addEventListener('change', (e) => { autoCfg.markOff = e.target.checked; });
+    $('autoPeople').addEventListener('change', (e) => {
+      const id = e.target.dataset.autoOn;
+      if (!id) return;
+      autoCfg.people[id].on = e.target.checked;
+      e.target.closest('.auto-person').classList.toggle('is-out', !e.target.checked);
+    });
+    $('autoForm').addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const d = btn.dataset;
+      const box = btn.closest('[data-auto-person]');
+      const p = box && autoCfg.people[box.dataset.autoPerson];
+      let focus;
+      if (d.autoDay) { toggleIn(autoCfg.weekdays, Number(d.autoDay)); focus = `[data-auto-day="${d.autoDay}"]`; }
+      else if (d.needDay) {
+        const row = (autoCfg.needs[d.needDay] = autoCfg.needs[d.needDay] || {});
+        row[d.needPreset] = ((row[d.needPreset] || 0) + 1) % 6; // tap to count up, back to 0 after 5
+        focus = `[data-need-day="${d.needDay}"][data-need-preset="${d.needPreset}"]`;
+      } else if (p && d.autoMax) p.maxDays = Number(d.autoMax);
+      else if (p && d.autoOff) toggleIn(p.offDays, Number(d.autoOff));
+      else if (p && d.autoPreset) toggleIn(p.presetIds, d.autoPreset);
+      else return;
+      if (p) {
+        const [attr, val] = Object.entries({ max: d.autoMax, off: d.autoOff, preset: d.autoPreset }).find((x) => x[1]);
+        focus = `[data-auto-person="${box.dataset.autoPerson}"] [data-auto-${attr}="${val}"]`;
+      }
+      renderAutoForm();
+      const el = $('autoForm').querySelector(focus);
+      if (el) el.focus({ preventScroll: true });
+    });
+  }
+
   // --- Presets Modal ---
   function renderPresetsModal() {
     const container = document.getElementById('presetsListContainer');
@@ -1462,6 +1714,8 @@
       if (pop.contains(e.target) || e.target.closest('.shift-cell')) return;
       closePopover();
     });
+
+    bindAutoEvents();
 
     // Management modal buttons
     document.getElementById('btnManageStaff').addEventListener('click', () => {

@@ -1,0 +1,311 @@
+/* ==========================================================================
+   Take Away 191 — Automatic schedule (pure functions, no network / no DOM)
+   --------------------------------------------------------------------------
+   Fills "how many people per shift and weekday" with the chosen people.
+   Never broken: vacation / sick days, one shift per day, fixed days off,
+   shifts a person does, max days and hours per week, minimum rest between
+   days, max consecutive days. Slots nobody can take are reported as gaps.
+   Then hours are spread fairly (by monthly target, or by days per week).
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const DAY_MS = 86400000;
+  const MAX_WEEK_HOURS = 50;
+  const MAX_CONSECUTIVE = 6;
+  const FULL_REST = 11;
+
+  const toNum = (date) => Math.round(Date.parse(date + 'T00:00:00Z') / DAY_MS);
+  const toDate = (n) => new Date(n * DAY_MS).toISOString().slice(0, 10);
+  const dowOf = (n) => new Date(n * DAY_MS).getUTCDay(); // 0 = Sunday
+  const weekOf = (n) => Math.floor((n + 3) / 7); // Monday-based week
+  const sameBlocks = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+
+  function time(str) {
+    const [h, m] = String(str).split(':').map(Number);
+    return h + (m || 0) / 60;
+  }
+
+  /** First start, last end (may pass 24) and worked hours of a list of blocks. */
+  function span(blocks) {
+    let start = Infinity;
+    let end = -Infinity;
+    let hours = 0;
+    blocks.forEach(([s, e]) => {
+      const from = time(s);
+      let to = time(e);
+      if (to < from) to += 24;
+      start = Math.min(start, from);
+      end = Math.max(end, to);
+      hours += to - from;
+    });
+    return { start, end, hours };
+  }
+
+  function random(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function shuffle(list, rnd) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  }
+
+  /**
+   * o = {
+   *   people: [{ id, maxDays, offDays: [0-6], presetIds: [], target }],
+   *   allStaffIds: [], presets: [{ id, blocks }],
+   *   dates: ['YYYY-MM-DD'], needs: { dow: { presetId: count } },
+   *   getEntry(date, staffId), keepExisting, minRest, seed, rounds
+   * }
+   * Returns { assignments: [{ date, staffId, presetId }], gaps: [{ date, presetId, missing }],
+   *           locked(date, staffId), stats: { staffId: { days, hours } }, shortRests }
+   */
+  function generate(o) {
+    const rnd = random(o.seed || 1);
+    const presets = {};
+    o.presets.forEach((p) => {
+      if (p.blocks && p.blocks.length) presets[p.id] = Object.assign({ id: p.id, blocks: p.blocks }, span(p.blocks));
+    });
+    const days = [...new Set(o.dates)].map(toNum).sort((a, b) => a - b);
+    const planned = new Set(days);
+
+    const isLocked = (entry) =>
+      !!entry && (entry.type === 'vacation' || entry.type === 'sick' || !!o.keepExisting);
+
+    // Everything that already stands, including 2 weeks around the planned days
+    const people = o.people.map((p) => {
+      const work = new Map();
+      const blocked = new Set();
+      let open = 0;
+      if (days.length) {
+        const first = toNum(toDate(days[0]).slice(0, 8) + '01') - 14;
+        for (let n = first; n <= days[days.length - 1] + 45; n++) {
+          const entry = o.getEntry(toDate(n), p.id);
+          const free = planned.has(n) && !isLocked(entry);
+          if (free) {
+            if (p.offDays.includes(dowOf(n))) blocked.add(n);
+            else open += 1;
+          } else {
+            blocked.add(n);
+            if (entry && entry.type === 'shift' && entry.blocks && entry.blocks.length) work.set(n, span(entry.blocks));
+          }
+        }
+      }
+      return { id: p.id, maxDays: p.maxDays, can: new Set(p.presetIds), target: Number(p.target) || 0, fixed: work, blocked, open };
+    });
+
+    // Months touched by the plan: hours already worked there count for fairness
+    const months = new Set(days.map((n) => toDate(n).slice(0, 7)));
+    people.forEach((p) => {
+      p.baseHours = 0;
+      p.fixed.forEach((s, n) => { if (months.has(toDate(n).slice(0, 7))) p.baseHours += s.hours; });
+      p.weight = p.target || p.maxDays * 36 * (p.open / Math.max(1, days.length)) + p.baseHours;
+    });
+
+    // Open slots = need minus shifts that already stand (also by people not selected)
+    const slots = [];
+    const chosen = new Set(o.people.map((p) => p.id));
+    days.forEach((n) => {
+      const need = (o.needs && o.needs[dowOf(n)]) || {};
+      Object.keys(need).forEach((pid) => {
+        if (!presets[pid]) return;
+        const covered = o.allStaffIds.filter((id) => {
+          const e = o.getEntry(toDate(n), id);
+          return e && e.type === 'shift' && (!chosen.has(id) || isLocked(e)) && sameBlocks(e.blocks, presets[pid].blocks);
+        }).length;
+        for (let i = covered; i < need[pid]; i++) slots.push({ day: n, preset: presets[pid] });
+      });
+    });
+
+    function fits(work, p, slot) {
+      const { day, preset } = slot;
+      if (!p.can.has(preset.id) || p.blocked.has(day) || work.has(day)) return false;
+      const prev = work.get(day - 1);
+      if (prev && 24 - prev.end + preset.start < o.minRest) return false;
+      const next = work.get(day + 1);
+      if (next && 24 - preset.end + next.start < o.minRest) return false;
+      const monday = weekOf(day) * 7 - 3;
+      let count = 1;
+      let hours = preset.hours;
+      for (let n = monday; n < monday + 7; n++) {
+        const w = work.get(n);
+        if (w) { count += 1; hours += w.hours; }
+      }
+      if (count > p.maxDays || hours > MAX_WEEK_HOURS) return false;
+      let run = 1;
+      for (let n = day - 1; work.has(n); n--) run += 1;
+      for (let n = day + 1; work.has(n); n++) run += 1;
+      return run <= MAX_CONSECUTIVE;
+    }
+
+    const totalWeight = people.reduce((s, p) => s + p.weight, 0) || 1;
+
+    function attempt() {
+      const work = people.map((p) => new Map(p.fixed));
+      const hours = people.map((p) => p.baseHours);
+      const owner = slots.map(() => -1);
+      const load = (i) => hours[i] / (people[i].weight || 1);
+      const put = (s, i) => { owner[s] = i; work[i].set(slots[s].day, slots[s].preset); hours[i] += slots[s].preset.hours; };
+      const take = (s) => { const i = owner[s]; owner[s] = -1; work[i].delete(slots[s].day); hours[i] -= slots[s].preset.hours; return i; };
+      const candidates = (s, except) => people
+        .map((p, i) => i)
+        .filter((i) => i !== except && fits(work[i], people[i], slots[s]))
+        .map((i) => [load(i) + rnd() * 0.12, i])
+        .sort((a, b) => a[0] - b[0])
+        .map((x) => x[1]);
+
+      // Hardest slots first (fewest people who could do them), otherwise random
+      const order = shuffle(slots.map((_, s) => s), rnd)
+        .map((s) => [people.filter((p) => p.can.has(slots[s].preset.id) && !p.blocked.has(slots[s].day)).length + rnd() * 1.5, s])
+        .sort((a, b) => a[0] - b[0])
+        .map((x) => x[1]);
+      order.forEach((s) => { const c = candidates(s); if (c.length) put(s, c[0]); });
+
+      // Repair: free someone for a gap by handing one of their shifts to another person
+      for (let pass = 0; pass < 3; pass++) {
+        let changed = false;
+        slots.forEach((slot, s) => {
+          if (owner[s] !== -1) return;
+          const direct = candidates(s);
+          if (direct.length) { put(s, direct[0]); changed = true; return; }
+          for (const i of shuffle(people.map((_, k) => k), rnd)) {
+            if (!people[i].can.has(slot.preset.id) || people[i].blocked.has(slot.day)) continue;
+            for (let q = 0; q < slots.length; q++) {
+              if (owner[q] !== i || Math.abs(slots[q].day - slot.day) > 7) continue;
+              take(q);
+              if (fits(work[i], people[i], slot)) {
+                put(s, i);
+                const other = candidates(q, i);
+                if (other.length) { put(q, other[0]); changed = true; return; }
+                take(s);
+              }
+              put(q, i);
+            }
+          }
+        });
+        if (!changed) break;
+      }
+
+      // Fairness: move shifts from the most to the least loaded
+      const all = hours.reduce((a, b) => a + b, 0);
+      const spread = () => people.reduce((sum, p, i) => sum + Math.pow(hours[i] - (all * p.weight) / totalWeight, 2), 0);
+      for (let pass = 0; pass < 2; pass++) {
+        slots.forEach((_, s) => {
+          if (owner[s] === -1) return;
+          const before = spread();
+          const from = take(s);
+          const other = candidates(s, from)[0];
+          if (other === undefined) { put(s, from); return; }
+          put(s, other);
+          if (spread() >= before - 0.01) { take(s); put(s, from); }
+        });
+      }
+
+      let gaps = 0;
+      owner.forEach((x) => { if (x === -1) gaps += 1; });
+      let shortRests = 0;
+      work.forEach((w) => w.forEach((a, n) => {
+        const b = w.get(n + 1);
+        if (b && (planned.has(n) || planned.has(n + 1)) && 24 - a.end + b.start < FULL_REST) shortRests += 1;
+      }));
+      return { owner, work, hours, gaps, shortRests, cost: gaps * 1e6 + shortRests * 150 + spread() };
+    }
+
+    let best = null;
+    for (let i = 0; i < (o.rounds || 60); i++) {
+      const a = attempt();
+      if (!best || a.cost < best.cost) best = a;
+    }
+
+    const gaps = {};
+    best.owner.forEach((x, s) => {
+      if (x !== -1) return;
+      const key = slots[s].day + '|' + slots[s].preset.id;
+      gaps[key] = gaps[key] || { date: toDate(slots[s].day), presetId: slots[s].preset.id, missing: 0 };
+      gaps[key].missing += 1;
+    });
+    const stats = {};
+    people.forEach((p, i) => {
+      let count = 0;
+      best.work[i].forEach((_, n) => { if (months.has(toDate(n).slice(0, 7))) count += 1; });
+      stats[p.id] = { days: count, hours: Math.round(best.hours[i] * 100) / 100 };
+    });
+    return {
+      assignments: best.owner
+        .map((x, s) => (x === -1 ? null : { date: toDate(slots[s].day), staffId: people[x].id, presetId: slots[s].preset.id }))
+        .filter(Boolean),
+      gaps: Object.values(gaps),
+      slots: slots.length,
+      shortRests: best.shortRests,
+      stats,
+      isLocked
+    };
+  }
+
+  /**
+   * Starting values read from the schedule itself: the shifts each person does,
+   * weekdays they always have off, and the staffing of the latest planned week.
+   */
+  function suggest(staff, presets, schedules) {
+    const presetFor = (e) => {
+      const p = e && e.type === 'shift' ? presets.find((x) => sameBlocks(x.blocks, e.blocks)) : null;
+      return p && p.id;
+    };
+    const dates = [];
+    Object.keys(schedules).forEach((month) => Object.keys(schedules[month]).forEach((d) => {
+      dates.push([`${month}-${String(d).padStart(2, '0')}`, schedules[month][d]]);
+    }));
+    dates.sort((a, b) => (a[0] < b[0] ? 1 : -1)); // newest first
+
+    const people = {};
+    staff.forEach((emp) => {
+      const used = {};
+      const worked = {};
+      const off = {};
+      let total = 0;
+      dates.forEach(([date, map]) => {
+        const e = map[emp.id];
+        if (!e) return;
+        const dow = dowOf(toNum(date));
+        if (e.type === 'shift') { total += 1; worked[dow] = 1; }
+        if (e.type === 'off') off[dow] = (off[dow] || 0) + 1;
+        const id = presetFor(e);
+        if (id) used[id] = 1;
+      });
+      const known = total >= 4 && Object.keys(used).length > 0;
+      people[emp.id] = {
+        on: true,
+        maxDays: 5,
+        offDays: known ? [1, 2, 3, 4, 5, 6, 0].filter((d) => off[d] >= 2 && !worked[d]) : [],
+        presetIds: presets.filter((p) => !known || used[p.id]).map((p) => p.id)
+      };
+    });
+
+    const needs = {};
+    for (let dow = 0; dow < 7; dow++) {
+      needs[dow] = {};
+      const hit = dates.find(([date, map]) => dowOf(toNum(date)) === dow &&
+        staff.filter((e) => map[e.id] && map[e.id].type === 'shift').length >= 2);
+      if (!hit) continue;
+      staff.forEach((e) => {
+        const id = presetFor(hit[1][e.id]);
+        if (id) needs[dow][id] = (needs[dow][id] || 0) + 1;
+      });
+    }
+    return { people, needs };
+  }
+
+  const api = { generate, suggest, span, toNum, toDate, dowOf, weekOf, MAX_WEEK_HOURS, MAX_CONSECUTIVE };
+  root.TA191_AUTO_PLAN = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -39,6 +39,11 @@ No banco deste projeto, a regra já foi aplicada em 23/12/2026 (`supabase/migrat
 - O idioma é escolhido em cada aparelho.
 - Não coloque nomes nem turnos reais em `data.js`: esse arquivo pode ser lido sem login.
 
+### Escala automática (Auto-Plan)
+Escolha os dias, as pessoas e quantas são necessárias por turno e dia da semana. O app mostra uma prévia e só grava em **Übernehmen**.
+- Sempre respeita férias, doença, folgas fixas, turnos que cada um faz, máximo de dias, 50 h por semana, 6 dias seguidos e o descanso mínimo.
+- Turnos que ninguém pode fazer aparecem como falta. As horas são divididas pela meta mensal de cada um ou, sem meta, pelos dias por semana.
+
 ### Testes
 `node --test` (Node 20 ou mais novo)
 

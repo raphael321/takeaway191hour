@@ -159,6 +159,10 @@
       </div>
 
       <div class="manage-actions">
+        <button id="btnAutoPlan" type="button" class="btn btn-primary">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M8 3l1.6 4.4L14 9l-4.4 1.6L8 15l-1.6-4.4L2 9l4.4-1.6L8 3zM15.5 12l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg>
+          <span data-i18n="autoPlan">Auto-Plan</span>
+        </button>
         <button id="btnManageStaff" type="button" class="btn btn-soft">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7a3 3 0 11-6 0 3 3 0 016 0zM4 16a5 5 0 0112 0"/></svg>
           <span data-i18n="manageStaff">Team</span>
@@ -376,6 +380,54 @@
     </form>
   </div>
 
+  <!-- Automatic Schedule Modal -->
+  <div id="autoModal" class="modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="autoTitle">
+    <div class="modal-header">
+      <div>
+        <h2 id="autoTitle" data-i18n="autoTitle">Dienstplan automatisch erstellen</h2>
+        <p id="autoDesc"></p>
+      </div>
+      <button type="button" class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <form id="autoForm" class="modal-body auto-body">
+      <div class="settings-section-title" data-i18n="autoDays">Tage</div>
+      <div class="auto-range">
+        <label><span data-i18n="autoFrom">Von Tag</span> <input type="number" id="autoFrom" min="1" required /></label>
+        <label><span data-i18n="autoTo">bis Tag</span> <input type="number" id="autoTo" min="1" required /></label>
+      </div>
+      <div id="autoWeekdays" class="auto-chips"></div>
+
+      <div class="settings-section-title" data-i18n="autoPeople">Wer arbeitet?</div>
+      <div id="autoPeople" class="auto-people"></div>
+
+      <div class="settings-section-title" data-i18n="autoNeeds">Personen pro Schicht</div>
+      <p class="auto-hint" data-i18n="autoNeedsHint"></p>
+      <div id="autoNeeds"></div>
+
+      <div class="settings-section-title" data-i18n="autoRules">Regeln</div>
+      <label class="auto-rest"><span data-i18n="autoRest">Mindestruhe zwischen zwei Tagen</span>
+        <select id="autoRest"><option value="11">11 h</option><option value="10">10 h</option><option value="9">9 h</option><option value="8">8 h</option></select>
+      </label>
+      <label class="inline-check"><input type="checkbox" id="autoKeep" /> <span data-i18n="autoKeep">Bestehende Einträge behalten</span></label>
+      <label class="inline-check"><input type="checkbox" id="autoMarkOff" /> <span data-i18n="autoMarkOff">Übrige Tage als frei markieren</span></label>
+      <p class="auto-hint" data-i18n="autoRulesHint"></p>
+
+      <div class="modal-footer">
+        <button type="button" id="autoReset" class="btn btn-ghost" data-i18n="autoReset">Vorschlag neu laden</button>
+        <button type="submit" class="btn btn-primary" data-i18n="autoPreview">Vorschau</button>
+      </div>
+    </form>
+    <div id="autoResult" class="modal-body auto-body hidden">
+      <div id="autoSummary" role="status"></div>
+      <div id="autoTable" class="auto-table-wrap"></div>
+      <div class="modal-footer">
+        <button type="button" id="autoBack" class="btn btn-ghost" data-i18n="autoBack">Zurück</button>
+        <button type="button" id="autoAgain" class="btn btn-soft" data-i18n="autoAgain">Andere Variante</button>
+        <button type="button" id="autoApply" class="btn btn-primary" data-i18n="autoApply">Übernehmen</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Shift Presets Modal -->
   <div id="presetsModal" class="modal hidden no-print" role="dialog" aria-modal="true">
     <div class="modal-header">
@@ -560,6 +612,7 @@
   <script src="i18n.js"></script>
   <script src="data.js"></script>
   <script src="sync-core.js"></script>
+  <script src="auto-plan.js"></script>
   <script src="supabase-sync.js"></script>
   <script src="app.js"></script>
 </body>
